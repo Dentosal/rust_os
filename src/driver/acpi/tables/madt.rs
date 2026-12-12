@@ -72,9 +72,9 @@ pub fn init() {
 
     let mut ptr = virt_addr.as_u64() + h_size;
 
-    let local_apic_addr_u32: u32 = unsafe { *(ptr as *const _) };
+    let local_apic_addr_u32: u32 = unsafe { (ptr as *const u32).read_unaligned() };
     ptr += 4;
-    let _flags: u32 = unsafe { *(ptr as *const _) };
+    let _flags: u32 = unsafe { (ptr as *const u32).read_unaligned() };
     ptr += 4;
 
     let local_apic_addr = PhysAddr::new(local_apic_addr_u32 as u64);

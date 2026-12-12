@@ -59,11 +59,11 @@ pub fn init_rsdt() {
                 unsafe {
                     let vptr = match body_ptr_size {
                         4 => {
-                            let p: u32 = *vptr_ptr.as_ptr();
+                            let p: u32 = vptr_ptr.as_ptr::<u32>().read_unaligned();
                             PhysAddr::new(p as u64)
                         },
                         8 => {
-                            let p: u64 = *vptr_ptr.as_ptr();
+                            let p: u64 = vptr_ptr.as_ptr::<u64>().read_unaligned();
                             PhysAddr::new(p)
                         },
                         _ => unreachable!(),

@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 use core::fmt;
-use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use spin::Mutex;
 use x86_64::{PhysAddr, VirtAddr};
 
@@ -126,8 +126,8 @@ pub fn cpu_count() -> u64 {
 }
 
 fn init_processor_info() {
-    use crate::memory::process_common_code::PROCESS_IDT_PHYS_ADDR;
     use crate::memory::PROCESS_PROCESSOR_INFO_TABLE;
+    use crate::memory::process_common_code::PROCESS_IDT_PHYS_ADDR;
     use d7abi::processor_info::ProcessorInfo;
 
     // Write processor info structure

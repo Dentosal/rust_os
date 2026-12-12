@@ -120,9 +120,7 @@ pub extern "C" fn rust_main() -> ! {
 #[cfg(not(test))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_ap_get_stack() -> u64 {
-    unsafe {
-        smp::ap_take_stack()
-    }
+    unsafe { smp::ap_take_stack() }
 }
 /// Main function for other cores
 #[cfg(not(test))]

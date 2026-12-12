@@ -116,7 +116,12 @@ macro_rules! simple_exception_handler {
                 stack_frame
             );
         }
-        idt::Descriptor::new(true, wrapper as *const () as u64, PrivilegeLevel::Ring0, $ist)
+        idt::Descriptor::new(
+            true,
+            wrapper as *const () as u64,
+            PrivilegeLevel::Ring0,
+            $ist,
+        )
     }};
 }
 
@@ -126,6 +131,11 @@ macro_rules! last_resort_exception_handler {
             asm!("jmp panic", options(noreturn));
             ::core::hint::unreachable_unchecked();
         }
-        idt::Descriptor::new(true, wrapper as *const () as u64, PrivilegeLevel::Ring0, None)
+        idt::Descriptor::new(
+            true,
+            wrapper as *const () as u64,
+            PrivilegeLevel::Ring0,
+            None,
+        )
     }};
 }

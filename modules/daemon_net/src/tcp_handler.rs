@@ -443,7 +443,7 @@ impl TcpHandler {
         else {
             log::warn!("No TCP handlers assigned for {}:{}", ip_header.dst_ip, tcp_segment.header.dst_port);
             log::trace!("Bindings {:?}", self.bindings);
-            if let Some(reply) = tcp::state::response_to_closed(seg) {
+            if let Some(_reply) = tcp::state::response_to_closed(seg) {
                 // TODO: send reply
             }
             return;

@@ -1,11 +1,10 @@
-use alloc::borrow::ToOwned;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr::NonNull;
 
 use super::{keyboard::EventAction, vga};
-use d7keymap::{KeyAction, KeySymbol};
+use d7keymap::KeyAction;
 
 /// Screen and scrollback history
 #[derive(Debug, Clone)]

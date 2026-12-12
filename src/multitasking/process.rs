@@ -1,21 +1,21 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::alloc::Layout;
-use core::ptr::copy_nonoverlapping;
 use core::ptr;
+use core::ptr::copy_nonoverlapping;
 use d7abi::{MemoryProtectionFlags, SyscallErrorCode};
 use x86_64::structures::idt::{InterruptStackFrameValue, PageFaultErrorCode};
 use x86_64::structures::paging::PageTableFlags as Flags;
-use x86_64::{align_down, align_up, PhysAddr, VirtAddr};
+use x86_64::{PhysAddr, VirtAddr, align_down, align_up};
 
 pub use d7abi::process::{Error, ProcessId, ProcessResult};
 
-use crate::memory::paging::{PageMap, PAGE_MAP};
+use crate::memory::paging::{PAGE_MAP, PageMap};
 use crate::memory::phys::OutOfMemory;
 use crate::memory::process_common_code as pcc;
+use crate::memory::{PROCESS_COMMON_CODE, PROCESS_STACK};
 use crate::memory::{phys, virt};
 use crate::memory::{phys_to_virt, prelude::*};
-use crate::memory::{PROCESS_COMMON_CODE, PROCESS_STACK};
 use crate::util::elf_parser::{self, ELFHeader, ELFProgramHeader};
 
 use super::ElfImage;
@@ -83,9 +83,7 @@ impl Process {
     pub unsafe fn create(
         pid: ProcessId, args: &[String], elf: ElfImage,
     ) -> Result<Self, OutOfMemory> {
-        unsafe {
-            create_process(pid, args, elf)
-        }
+        unsafe { create_process(pid, args, elf) }
     }
 
     pub fn metadata(&self) -> ProcessMetadata {
@@ -404,7 +402,8 @@ unsafe fn create_process(
         let inthandler_tmpvar = 1;
         let iretq_structure = 5;
         let stack_items_fixed = registers_popped + inthandler_tmpvar + iretq_structure;
-        let process_stack_end = PROCESS_STACK + stack_size_bytes as u64 - args_size_in_memory as u64;
+        let process_stack_end =
+            PROCESS_STACK + stack_size_bytes as u64 - args_size_in_memory as u64;
         let process_init_rsp = process_stack_end - (stack_items_fixed * 8) as u64;
 
         log::trace!("init rsp {:p}", process_init_rsp);
@@ -517,7 +516,8 @@ unsafe fn create_process(
                 pm.map_to(
                     pm_addr,
                     Page::from_start_address(PROCESS_STACK + i * PAGE_SIZE_BYTES).unwrap(),
-                    PhysFrame::from_start_address(stack.phys_start() + i * PAGE_SIZE_BYTES).unwrap(),
+                    PhysFrame::from_start_address(stack.phys_start() + i * PAGE_SIZE_BYTES)
+                        .unwrap(),
                     Flags::PRESENT | Flags::WRITABLE | Flags::NO_EXECUTE,
                 )
                 .ignore();

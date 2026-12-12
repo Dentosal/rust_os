@@ -1,5 +1,5 @@
-use core::ptr::copy_nonoverlapping;
 use core::ptr;
+use core::ptr::copy_nonoverlapping;
 use x86_64::structures::paging::PageTableFlags as Flags;
 
 use crate::memory::{self, paging::PAGE_MAP, phys, phys_to_virt, prelude::*};

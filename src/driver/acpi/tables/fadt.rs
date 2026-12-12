@@ -5,7 +5,7 @@ use x86_64::PhysAddr;
 
 use crate::memory;
 
-use super::{is_legacy_acpi, rsdt_get, SDTHeader};
+use super::{SDTHeader, is_legacy_acpi, rsdt_get};
 
 // TODO: rename fields to snake_case
 #[allow(non_snake_case)]

@@ -1,7 +1,7 @@
 use core::mem::size_of;
 use core::sync::atomic::{AtomicU8, Ordering};
-use x86_64::structures::tss::TaskStateSegment;
 use x86_64::VirtAddr;
+use x86_64::structures::tss::TaskStateSegment;
 
 use crate::memory::constants::TSS_ADDR;
 

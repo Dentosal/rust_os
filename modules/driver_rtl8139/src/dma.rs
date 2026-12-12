@@ -16,7 +16,10 @@ impl DMARegion {
 
         // Assumes that DMA block is on the first page.
         // Keep in sync with plan.md
-        if !MAPPED.compare_and_swap(false, true, Ordering::SeqCst) {
+        if MAPPED
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
             unsafe {
                 syscall::mmap_physical(
                     PhysAddr::new(0),

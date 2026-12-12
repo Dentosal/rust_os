@@ -13,16 +13,16 @@ use libd7::time::chrono::{NaiveDate, NaiveDateTime};
 use libd7::{ipc, select};
 
 const NMI_DISABLE_BIT: u8 = 1 << 7;
-const PORT_REGSEL: UnsafePort<u8> = unsafe { cpuio::UnsafePort::new(0x70) };
-const PORT_VALUE: UnsafePort<u8> = unsafe { cpuio::UnsafePort::new(0x71) };
+const PORT_REGSEL: u16 = 0x70;
+const PORT_VALUE: u16 = 0x71;
 
 fn read_register(register_number: u8) -> u8 {
     assert!(register_number < (u8::MAX & !NMI_DISABLE_BIT));
     // Safety: register numbers checked by the above asserts
     unsafe {
         // Select port
-        PORT_REGSEL.write(NMI_DISABLE_BIT | register_number);
-        PORT_VALUE.read()
+        UnsafePort::<u8>::new(PORT_REGSEL).write(NMI_DISABLE_BIT | register_number);
+        UnsafePort::<u8>::new(PORT_VALUE).read()
     }
 }
 
@@ -154,11 +154,9 @@ fn get_current_time(config: (Mode, HoursMode)) -> NaiveDateTime {
         100 * (t.maybe_century as u16) + (t.year_last_digits as u16)
     };
 
-    NaiveDate::from_ymd(year as i32, t.month as u32, t.day as u32).and_hms(
-        t.hours as u32,
-        t.minutes as u32,
-        t.seconds as u32,
-    )
+    NaiveDate::from_ymd_opt(year as i32, t.month as u32, t.day as u32)
+        .and_then(|d| d.and_hms_opt(t.hours as u32, t.minutes as u32, t.seconds as u32))
+        .expect("RTC: invalid date/time")
 }
 
 #[unsafe(no_mangle)]

@@ -29,6 +29,7 @@ pub struct DriveProperties {
     lba48_sectors: Option<u64>,
 }
 impl DriveProperties {
+    #[allow(dead_code)]
     fn supports_lba48(&self) -> bool {
         self.lba48_sectors.is_some()
     }

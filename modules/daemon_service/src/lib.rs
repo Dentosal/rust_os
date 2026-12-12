@@ -25,8 +25,7 @@ use libd7::{
         ipc::protocol::{service::*, ProcessTerminated},
         process::ProcessResult,
     },
-    ipc::{self, AcknowledgeContext, SubscriptionId},
-    pinecone,
+    ipc::{self, AcknowledgeContext},
     process::{Process, ProcessId},
     select,
     syscall::SyscallResult,
@@ -182,7 +181,7 @@ impl Services {
     }
 
     fn on_process_completed(&mut self, terminated: ProcessTerminated) {
-        if let Some((process, name)) = self.managed.remove(&terminated.pid) {
+        if let Some((_process, name)) = self.managed.remove(&terminated.pid) {
             if let Some(oneshot) = self.discovery.get(&name) {
                 if !(*oneshot && matches!(terminated.result, ProcessResult::Completed(0))) {
                     self.discovery.remove(&name);

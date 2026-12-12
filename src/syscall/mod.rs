@@ -8,13 +8,13 @@ use hashbrown::HashSet;
 use x86_64::structures::paging::PageTableFlags as Flags;
 use x86_64::{PhysAddr, VirtAddr};
 
-use d7abi::ipc::SubscriptionFlags;
 use d7abi::SyscallErrorCode as ErrorCode;
+use d7abi::ipc::SubscriptionFlags;
 
 use crate::ipc;
 use crate::memory::phys::OutOfMemory;
 use crate::memory::{self, phys_to_virt, prelude::*};
-use crate::multitasking::{process, Process, ProcessId, Scheduler, WaitFor, SCHEDULER};
+use crate::multitasking::{Process, ProcessId, SCHEDULER, Scheduler, WaitFor, process};
 use crate::time::BSPInstant;
 
 /// Separate module to get distinct logging path

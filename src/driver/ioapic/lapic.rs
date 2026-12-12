@@ -5,8 +5,8 @@ use x86_64::VirtAddr;
 
 use crate::driver::acpi::ACPI_DATA;
 use crate::memory;
-use crate::smp::sleep::lapic_freq_hz;
 use crate::smp::ProcessorId;
+use crate::smp::sleep::lapic_freq_hz;
 
 mod reg {
     #[derive(Debug, Clone, Copy)]

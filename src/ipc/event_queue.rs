@@ -1,6 +1,6 @@
 use alloc::collections::VecDeque;
 
-use crate::multitasking::{ExplicitEventId, WaitFor, SCHEDULER};
+use crate::multitasking::{ExplicitEventId, SCHEDULER, WaitFor};
 
 /// Queue with wakeup event blocking with max size
 #[derive(Debug)]

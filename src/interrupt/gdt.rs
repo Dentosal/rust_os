@@ -50,7 +50,7 @@ impl GdtBuilder {
     pub unsafe fn load(self) {
         unsafe {
             use core::mem::size_of;
-            use x86_64::instructions::tables::{lgdt, DescriptorTablePointer};
+            use x86_64::instructions::tables::{DescriptorTablePointer, lgdt};
 
             let ptr = DescriptorTablePointer {
                 base: self.addr,

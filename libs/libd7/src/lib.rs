@@ -10,9 +10,7 @@
 #![feature(alloc_error_handler)]
 #![feature(slice_ptr_get)]
 #![feature(impl_trait_in_assoc_type)]
-#![feature(trait_alias, type_alias_impl_trait)]
 #![feature(stmt_expr_attributes)]
-#![feature(int_roundings)]
 
 mod allocator;
 

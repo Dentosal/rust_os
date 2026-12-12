@@ -2,7 +2,7 @@
 
 use x86_64::structures::paging::PageTableFlags as Flags;
 
-use crate::memory::{paging::PAGE_MAP, phys, prelude::*, SYSCALL_STACK};
+use crate::memory::{SYSCALL_STACK, paging::PAGE_MAP, phys, prelude::*};
 
 /// Creates and maps the system call stack.
 /// There is no need to zero the memory, as it will not be read,

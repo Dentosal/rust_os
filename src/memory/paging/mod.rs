@@ -1,25 +1,23 @@
 use spin::Mutex;
+use x86_64::PhysAddr;
 use x86_64::registers::control::{Cr0, Cr0Flags};
 use x86_64::registers::model_specific::{Efer, EferFlags};
 use x86_64::structures::paging as pg;
 use x86_64::structures::paging::PageTableFlags as Flags;
-use x86_64::PhysAddr;
 
 use crate::driver::vga_buffer::VGA_BUFFER_PHYSADDR;
 use crate::interrupt::idt;
 use crate::util::elf_parser::ELFData;
 
 use super::prelude::*;
-use super::{constants, Page, PhysFrame};
+use super::{Page, PhysFrame, constants};
 
 mod mapper;
 
 pub use self::mapper::PageMap;
 
 pub unsafe fn enable_nxe() {
-    unsafe {
-        Efer::update(|flags| flags.set(EferFlags::NO_EXECUTE_ENABLE, true))
-    }
+    unsafe { Efer::update(|flags| flags.set(EferFlags::NO_EXECUTE_ENABLE, true)) }
 }
 
 pub unsafe fn enable_write_protection() {

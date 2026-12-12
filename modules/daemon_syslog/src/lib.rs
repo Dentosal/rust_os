@@ -13,12 +13,10 @@ extern crate alloc;
 #[macro_use]
 extern crate libd7;
 
-use alloc::borrow::ToOwned;
-use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use libd7::{ipc, process::ProcessId, select, syscall};
+use libd7::{ipc, syscall};
 
 #[unsafe(no_mangle)]
 fn main() -> ! {

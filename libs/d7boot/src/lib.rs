@@ -8,8 +8,6 @@
 // Safety
 #![deny(overflowing_literals)]
 #![deny(unused_must_use)]
-// Unstable features
-#![feature(lang_items)]
 
 use core::arch::asm;
 use core::ptr::copy_nonoverlapping;

@@ -1,9 +1,6 @@
 //! Panics on invalid data
 
 #![cfg_attr(not(test), no_std)]
-#![feature(duration_constants)]
-// Lints
-#![allow(incomplete_features)]
 
 #[macro_use]
 extern crate alloc;

@@ -9,7 +9,7 @@ use spin::Mutex;
 use d7abi::process::ProcessId;
 
 use crate::ipc::{
-    AcknowledgeId, DeliveryError, IpcResult, Manager, Message, SubscriptionId, TopicFilter, IPC,
+    AcknowledgeId, DeliveryError, IPC, IpcResult, Manager, Message, SubscriptionId, TopicFilter,
 };
 
 mod initrd;

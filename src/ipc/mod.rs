@@ -424,10 +424,7 @@ impl Manager {
         &mut self, pid: ProcessId, subscription: SubscriptionId,
     ) -> IpcResult<Result<Message, ExplicitEventId>> {
         verify_owner!(self, pid, subscription);
-        let Some(mailbox) = self
-            .mailboxes
-            .get_mut(&subscription)
-        else {
+        let Some(mailbox) = self.mailboxes.get_mut(&subscription) else {
             return IpcResult::error(Error::Unsubscribed);
         };
 

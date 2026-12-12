@@ -29,7 +29,7 @@ fn get_keypair() -> &'static Keypair {
 pub mod capability {
     use ed25519_dalek::{Digest, Sha512, Signature};
 
-    use super::{get_keypair, InvalidSignature};
+    use super::{InvalidSignature, get_keypair};
 
     const SIGNATURE_CONTEXT: &[u8] = b"d7os-kernel-capability";
 

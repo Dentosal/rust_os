@@ -1,12 +1,12 @@
 use spin::{Mutex, Once};
-use x86_64::instructions::segmentation::{Segment, CS};
+use x86_64::PrivilegeLevel;
+use x86_64::VirtAddr;
+use x86_64::instructions::segmentation::{CS, Segment};
 use x86_64::instructions::tables::{lidt, load_tss};
+use x86_64::structures::DescriptorTablePointer;
 use x86_64::structures::gdt::SegmentSelector;
 use x86_64::structures::idt::InterruptStackFrame;
 use x86_64::structures::tss::TaskStateSegment;
-use x86_64::structures::DescriptorTablePointer;
-use x86_64::PrivilegeLevel;
-use x86_64::VirtAddr;
 
 use core::fmt;
 use core::mem::{self, MaybeUninit};
@@ -86,9 +86,13 @@ pub unsafe fn write_process_dts(dst: VirtAddr, idt_table: VirtAddr) {
 
         // Write GDT
         let gdt_null_entry = GDTF::empty();
-        let gdt_kernel_code = GDTF::USER_SEGMENT | GDTF::PRESENT | GDTF::EXECUTABLE | GDTF::LONG_MODE;
+        let gdt_kernel_code =
+            GDTF::USER_SEGMENT | GDTF::PRESENT | GDTF::EXECUTABLE | GDTF::LONG_MODE;
         ptr::write((dst + idt_size_bytes as u64).as_mut_ptr(), gdt_null_entry);
-        ptr::write((dst + (idt_size_bytes + 8) as u64).as_mut_ptr(), gdt_kernel_code);
+        ptr::write(
+            (dst + (idt_size_bytes + 8) as u64).as_mut_ptr(),
+            gdt_kernel_code,
+        );
     }
 }
 

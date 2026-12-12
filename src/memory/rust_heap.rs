@@ -7,9 +7,9 @@ use spin::Mutex;
 use allogator::BlockLLAllocator;
 
 use super::{
+    PAGE_LAYOUT,
     area::PhysMemoryRange,
     phys::{self, AllocationSet},
-    PAGE_LAYOUT,
 };
 
 /// Smallest allocation. Smaller than this, will be rounded up.

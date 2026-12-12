@@ -18,9 +18,6 @@ panic = "abort"
 log = "0.4"
 spin = "0.9"
 
-[dependencies.cpuio]
-git = "https://github.com/Dentosal/cpuio-rs"
-
 [dependencies.hashbrown]
 version = "0.17"
 features = ["nightly", "inline-more", "serde"]

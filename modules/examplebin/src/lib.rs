@@ -5,9 +5,7 @@
 #[macro_use]
 extern crate alloc;
 
-use alloc::string::String;
 use alloc::vec::Vec;
-use core::convert::TryInto;
 
 #[macro_use]
 extern crate libd7;
@@ -21,8 +19,6 @@ use libd7::{
 
 #[unsafe(no_mangle)]
 fn main() -> u64 {
-    let pid = syscall::get_pid();
-
     // Wait until netd is available
     println!("Wait for netd >");
     service::wait_for_one("netd");

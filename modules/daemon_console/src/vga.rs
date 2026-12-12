@@ -36,21 +36,24 @@ pub enum Color {
 
 /// Color of single cell, back- and foreground
 #[derive(Clone, Copy)]
-pub struct CellColor(u8);
+pub struct CellColor(#[allow(dead_code)] u8); // Read by the VGA hardware
 
 impl CellColor {
     pub const fn new(foreground: Color, background: Color) -> CellColor {
         CellColor((background as u8) << 4 | (foreground as u8))
     }
 
+    #[allow(dead_code)]
     pub fn foreground(self) -> Color {
         unsafe { mem::transmute::<u8, Color>(self.0 & 0xf) }
     }
 
+    #[allow(dead_code)]
     pub fn background(self) -> Color {
         unsafe { mem::transmute::<u8, Color>((self.0 & 0xf0) >> 4) }
     }
 
+    #[allow(dead_code)]
     pub fn invert(self) -> CellColor {
         CellColor::new(self.background(), self.foreground())
     }
@@ -70,6 +73,7 @@ pub struct Buffer {
 }
 impl Buffer {
     /// Clear screen
+    #[allow(dead_code)]
     pub fn clear(&mut self) {
         let color = CellColor::new(Color::White, Color::Black);
         for col in 0..SCREEN_WIDTH {

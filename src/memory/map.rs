@@ -102,7 +102,6 @@ pub(crate) fn load_memory_map() -> MemoryInfo {
                 continue;
             }
 
-
             if alloc_ok {
                 allocatable.split_and_write_entry(PhysMemoryRange::range(start..end));
             }

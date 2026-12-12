@@ -5,10 +5,10 @@ use spin::{Mutex, Once};
 use x86_64::PhysAddr;
 
 use acpi::{
-    fadt::Fadt, platform::address::GenericAddress, sdt::Signature, AcpiHandler, AcpiTables,
-    PhysicalMapping,
+    AcpiHandler, AcpiTables, PhysicalMapping, fadt::Fadt, platform::address::GenericAddress,
+    sdt::Signature,
 };
-use aml::{value::Args, AmlValue};
+use aml::{AmlValue, value::Args};
 
 pub mod tables;
 

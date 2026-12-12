@@ -17,8 +17,6 @@ use core::marker::PhantomData;
 use core::sync::atomic::{AtomicU64, Ordering};
 use serde::{de::DeserializeOwned, Serialize};
 
-use d7abi::ipc::*;
-
 use crate::syscall::SyscallResult;
 
 use super::*;

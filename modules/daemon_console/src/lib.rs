@@ -15,15 +15,13 @@ extern crate alloc;
 #[macro_use]
 extern crate libd7;
 
-use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
 use hashbrown::HashSet;
 
 use libd7::{
     ipc::{self, protocol::keyboard::KeyboardEvent, InternalSubscription, SubscriptionId},
-    process::ProcessId,
-    select, syscall,
+    select,
 };
 
 mod keyboard;

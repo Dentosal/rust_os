@@ -35,9 +35,7 @@ unsafe fn init_serial(port_base: u16) -> bool {
 }
 
 unsafe fn is_transmit_empty(port_base: u16) -> bool {
-    unsafe {
-        inb(port_base + 5) & 0x20 != 0
-    }
+    unsafe { inb(port_base + 5) & 0x20 != 0 }
 }
 
 unsafe fn write_serial(port_base: u16, c: u8) {

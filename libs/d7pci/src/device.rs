@@ -64,7 +64,7 @@ impl Device {
         while cap_addr != 0 {
             unsafe {
                 let item_type = self.read_u8(cap_addr);
-                let item_size = self.read_u8(cap_addr + 2);
+                let _item_size = self.read_u8(cap_addr + 2);
 
                 if item_type == cap_type {
                     result.push(f(&self, cap_addr));

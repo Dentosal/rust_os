@@ -3,9 +3,9 @@
 //!
 //! Uses only 2MiB huge pages.
 
+use x86_64::PhysAddr;
 use x86_64::structures::paging as pg;
 use x86_64::structures::paging::page_table::{PageTable, PageTableFlags as Flags};
-use x86_64::PhysAddr;
 
 use crate::util::elf_parser::{ELFData, ELFPermissionFlags};
 
@@ -207,7 +207,10 @@ impl PageMap {
             let p3: &mut PageTable = if p4[i4].is_unused() {
                 // P3 table missing
                 let addr = frame_addr!(self.phys_addr, self.table_count);
-                assert!(self.table_count < MAX_PAGE_TABLES, "page table area exhausted");
+                assert!(
+                    self.table_count < MAX_PAGE_TABLES,
+                    "page table area exhausted"
+                );
                 self.table_count += 1;
                 p4[i4].set_addr(addr, pt_flags!(3));
                 let table: &mut PageTable =
@@ -221,7 +224,10 @@ impl PageMap {
             let p2: &mut PageTable = if p3[i3].is_unused() {
                 // P2 table missing
                 let addr = frame_addr!(self.phys_addr, self.table_count);
-                assert!(self.table_count < MAX_PAGE_TABLES, "page table area exhausted");
+                assert!(
+                    self.table_count < MAX_PAGE_TABLES,
+                    "page table area exhausted"
+                );
                 self.table_count += 1;
                 p3[i3].set_addr(addr, pt_flags!(3));
                 let table: &mut PageTable =
@@ -250,8 +256,9 @@ impl PageMap {
         &mut self, curr_addr: VirtAddr, frame: PhysFrame, flags: Flags,
     ) -> MapperFlush<pg::Size2MiB> {
         unsafe {
-            let page = Page::from_start_address(VirtAddr::new_unsafe(frame.start_address().as_u64()))
-                .expect("Invalid physical address: no corresponding virtual address");
+            let page =
+                Page::from_start_address(VirtAddr::new_unsafe(frame.start_address().as_u64()))
+                    .expect("Invalid physical address: no corresponding virtual address");
             self.map_to(curr_addr, page, frame, flags)
         }
     }

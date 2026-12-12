@@ -6,7 +6,7 @@ use x86_64::{PhysAddr, VirtAddr};
 use crate::driver::pic;
 use crate::multitasking::process::ProcessSwitchInfo;
 use crate::multitasking::{
-    process, Process, ProcessId, ProcessSwitch, SCHEDULER, SCHEDULER_ENABLED,
+    Process, ProcessId, ProcessSwitch, SCHEDULER, SCHEDULER_ENABLED, process,
 };
 use crate::smp;
 use crate::syscall::RawSyscall;
@@ -64,7 +64,9 @@ pub(super) unsafe fn exception_pf(stack_frame: InterruptStackFrame, error_code: 
         "Exception: Page Fault with error code {:?} ({:?}) at {:#x} (cpu {})\n{:#?}",
         error_code,
         PageFaultErrorCode::from_bits(error_code).expect("#PF code invalid"),
-        x86_64::registers::control::Cr2::read().expect("Invalid CR2 value").as_u64(),
+        x86_64::registers::control::Cr2::read()
+            .expect("Invalid CR2 value")
+            .as_u64(),
         smp::current_processor_id(),
         *stack_frame
     );
@@ -350,7 +352,7 @@ unsafe extern "C" fn process_interrupt_inner(
 
         match interrupt {
             0xd7 => {
-                use crate::syscall::{handle_syscall, SyscallResultAction};
+                use crate::syscall::{SyscallResultAction, handle_syscall};
                 match handle_syscall(pid) {
                     SyscallResultAction::Terminate(status) => terminate(pid, status),
                     SyscallResultAction::Continue => {},
@@ -382,7 +384,8 @@ unsafe extern "C" fn process_interrupt_inner(
                         let target = sched.tick();
                         log::trace!("TSC_DEADLINE tick => {target:?}");
                         if let Some(deadline) = sched.next_tick() {
-                            crate::smp::sleep::set_deadline(deadline).expect("TODO: Deadline too soon");
+                            crate::smp::sleep::set_deadline(deadline)
+                                .expect("TODO: Deadline too soon");
                         }
                         target
                     };
@@ -516,7 +519,7 @@ fn immediate_switch_to(process: ProcessSwitchInfo) -> ! {
 #[must_use]
 unsafe fn handle_repeat_syscall(p: ProcessSwitchInfo) -> Option<ProcessSwitchInfo> {
     unsafe {
-        use crate::syscall::{handle_syscall, SyscallResult, SyscallResultAction};
+        use crate::syscall::{SyscallResult, SyscallResultAction, handle_syscall};
         log::trace!("handle_repeat_syscall {p:?}");
         match handle_syscall(p.pid) {
             SyscallResultAction::Terminate(status) => terminate(p.pid, status),

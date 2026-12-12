@@ -4,7 +4,7 @@ use crate::NET_STATE;
 
 pub fn handle_arp_packet(frame: &ethernet::Frame, arp_packet: &arp::Packet) {
     // Update arp table
-    if arp_packet.src_ip != Ipv4Addr::ZERO {
+    if arp_packet.src_ip != Ipv4Addr::UNSPECIFIED {
         println!(
             "ARP: Mark owner {:?} {:?}",
             arp_packet.src_ip, arp_packet.src_hw
@@ -43,7 +43,7 @@ pub fn handle_arp_packet(frame: &ethernet::Frame, arp_packet: &arp::Packet) {
                         }
                     }
                 }
-            } else if arp_packet.dst_ip != Ipv4Addr::ZERO {
+            } else if arp_packet.dst_ip != Ipv4Addr::UNSPECIFIED {
                 // Reply to ip-targeted ARP packets if the corresponding interface exists
                 let net_state = NET_STATE.read();
                 for intf in &net_state.interfaces {

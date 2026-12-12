@@ -250,11 +250,11 @@ pub fn parse_reply(data: &[u8]) -> Result<Reply, &str> {
                 let payload = match qtype {
                     QueryType::A => {
                         assert_eq!(payload_len, 4, "Invalid A record payload size");
-                        QueryResult::A(Ipv4Addr::from_bytes(payload))
+                        QueryResult::A(crate::ipv4_from_bytes(payload))
                     },
                     QueryType::AAAA => {
                         assert_eq!(payload_len, 16, "Invalid A record payload size");
-                        QueryResult::AAAA(Ipv6Addr::from_bytes(payload))
+                        QueryResult::AAAA(crate::ipv6_from_bytes(payload))
                     },
                     QueryType::MX => {
                         buf.copy_from_slice(&payload[..2]);

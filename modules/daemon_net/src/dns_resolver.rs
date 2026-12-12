@@ -7,16 +7,13 @@ use libd7::{ipc, random};
 use crate::{ports, NET_STATE};
 
 /// TODO: make configurable
-const DEFAULT_NAMESERVERS: &[IpAddr] = &[
-    IpAddr::V4(Ipv4Addr([1, 1, 1, 1])),
-    IpAddr::V4(Ipv4Addr([1, 0, 0, 1])),
-];
+const DEFAULT_NAMESERVERS: &[Ipv4Addr] = &[Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(1, 0, 0, 1)];
 
 pub type Query = (String, dns::QueryType);
 pub type Answer = Result<Vec<dns::QueryResult>, dns::NxDomain>;
 
 pub struct DnsResolver {
-    servers: Vec<IpAddr>,
+    servers: Vec<Ipv4Addr>,
     /// TODO: cache?
     /// TODO: timeout and retrying
     pending_requests: Vec<(u16, Query, ipc::ReplyCtx<Answer>)>,
@@ -70,7 +67,7 @@ impl DnsResolver {
     }
 }
 
-fn try_send(dst_ip: IpAddr, payload: Vec<u8>) -> Result<(), SendError> {
+fn try_send(dst_ip: Ipv4Addr, payload: Vec<u8>) -> Result<(), SendError> {
     let (dst_mac, src_mac, src_ip) = {
         let net_state = NET_STATE.try_read().expect("NET_STATE locked");
         let intf = net_state.default_send_interface().ok_or(SendError)?;
@@ -82,10 +79,7 @@ fn try_send(dst_ip: IpAddr, payload: Vec<u8>) -> Result<(), SendError> {
 
     let udp_payload = builder::ipv4_udp::Builder::new(
         src_ip,
-        match dst_ip {
-            IpAddr::V4(addr) => addr,
-            IpAddr::V6(_) => todo!("IPv6 support"),
-        },
+        dst_ip,
         ports::FIXED_DNS_CLIENT,
         53,
         payload,

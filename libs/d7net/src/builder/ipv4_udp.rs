@@ -39,8 +39,8 @@ impl Builder {
     pub fn build(mut self) -> Vec<u8> {
         self.udp_header.length = (8 + self.payload.len()) as u16;
         let mut cksm_buf = Vec::new();
-        cksm_buf.extend(&self.ipv4_header.src_ip.0);
-        cksm_buf.extend(&self.ipv4_header.dst_ip.0);
+        cksm_buf.extend(&self.ipv4_header.src_ip.octets());
+        cksm_buf.extend(&self.ipv4_header.dst_ip.octets());
         cksm_buf.push(0);
         cksm_buf.push(IpProtocol::UDP as u8);
         cksm_buf.extend(&u16::to_be_bytes(self.udp_header.length));

@@ -71,11 +71,11 @@ impl SocketData {
         };
         let src_port = self.local_port;
 
-        let dst_ip = match to.host {
+        let dst_ip = match to.ip() {
             IpAddr::V4(addr) => addr,
             IpAddr::V6(_) => todo!("IPv6 support"),
         };
-        let dst_port = to.port;
+        let dst_port = to.port();
 
         let payload = builder::ipv4_tcp::Builder::new(
             src_ip,
@@ -157,10 +157,7 @@ impl Binding {
     /// Anything as long as the port matches
     pub fn match_any(local_port: u16) -> Self {
         Self {
-            local: SocketAddr {
-                host: IpAddr::V4(Ipv4Addr::ZERO),
-                port: local_port,
-            },
+            local: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), local_port),
             remote: None,
         }
     }
@@ -353,10 +350,8 @@ impl TcpHandler {
         if let Some((new_id, socket)) = accepted_new_socket {
             self.bindings.insert(
                 Binding {
-                    local: SocketAddr {
-                        host: IpAddr::V4(Ipv4Addr::ZERO), // TODO: if socket has any set, inherit that
-                        port: (&socket).user_data().local_port,
-                    },
+                    // TODO: if socket has any set, inherit that
+                    local: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), (&socket).user_data().local_port),
                     remote: Some(socket.remote()),
                 },
                 new_id,
@@ -407,10 +402,7 @@ impl TcpHandler {
         }
 
         // Then with a fixed remote but any local ip
-        binding.local = SocketAddr {
-            host: IpAddr::V4(Ipv4Addr::ZERO),
-            port: binding.local.port,
-        };
+        binding.local = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), binding.local.port());
         binding.remote = remote;
         if self.bindings.contains_key(&binding) {
             return Some(*self.bindings.get(&binding).unwrap());
@@ -436,8 +428,8 @@ impl TcpHandler {
 
         let Some(socket_id) = self.socket_for(
             Binding {
-                local: SocketAddr { host: IpAddr::V4(ip_header.dst_ip), port: tcp_segment.header.dst_port },
-                remote: Some(SocketAddr { host: IpAddr::V4(ip_header.src_ip), port: tcp_segment.header.src_port }),
+                local: SocketAddr::new(IpAddr::V4(ip_header.dst_ip), tcp_segment.header.dst_port),
+                remote: Some(SocketAddr::new(IpAddr::V4(ip_header.src_ip), tcp_segment.header.src_port)),
             }
         )
         else {
@@ -456,10 +448,7 @@ impl TcpHandler {
         log::trace!("Packet to (socket={:?}): {:?}", socket_id, seg);
 
         handler.on_segment(
-            SocketAddr {
-                host: IpAddr::V4(ip_header.src_ip),
-                port: tcp_segment.header.src_port,
-            },
+            SocketAddr::new(IpAddr::V4(ip_header.src_ip), tcp_segment.header.src_port),
             seg,
         );
 

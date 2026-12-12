@@ -52,10 +52,10 @@ impl Payload {
         Self {
             op: MsgType::QUERY,
             xid,
-            client_ip: Ipv4Addr::ZERO,
-            your_ip: Ipv4Addr::ZERO,
-            server_ip: Ipv4Addr::ZERO,
-            gateway_ip: Ipv4Addr::ZERO,
+            client_ip: Ipv4Addr::UNSPECIFIED,
+            your_ip: Ipv4Addr::UNSPECIFIED,
+            server_ip: Ipv4Addr::UNSPECIFIED,
+            gateway_ip: Ipv4Addr::UNSPECIFIED,
             mac_addr,
             options: vec![DhcpOption::Op(Op::DISCOVER)],
         }
@@ -66,9 +66,9 @@ impl Payload {
             op: MsgType::QUERY,
             xid,
             client_ip,
-            your_ip: Ipv4Addr::ZERO,
+            your_ip: Ipv4Addr::UNSPECIFIED,
             server_ip,
-            gateway_ip: Ipv4Addr::ZERO,
+            gateway_ip: Ipv4Addr::UNSPECIFIED,
             mac_addr,
             options: vec![
                 DhcpOption::Op(Op::REQUEST),
@@ -92,13 +92,13 @@ impl Payload {
         buf.copy_from_slice(&bytes[4..8]);
         let xid = u32::from_be_bytes(buf);
         buf.copy_from_slice(&bytes[12..16]);
-        let client_ip = Ipv4Addr::from_bytes(&buf);
+        let client_ip = Ipv4Addr::from(buf);
         buf.copy_from_slice(&bytes[16..20]);
-        let your_ip = Ipv4Addr::from_bytes(&buf);
+        let your_ip = Ipv4Addr::from(buf);
         buf.copy_from_slice(&bytes[20..24]);
-        let server_ip = Ipv4Addr::from_bytes(&buf);
+        let server_ip = Ipv4Addr::from(buf);
         buf.copy_from_slice(&bytes[24..28]);
-        let gateway_ip = Ipv4Addr::from_bytes(&buf);
+        let gateway_ip = Ipv4Addr::from(buf);
         let mac_addr = MacAddr::from_bytes(&bytes[28..34]);
         let body_i = 44 + 64 + 128;
         buf.copy_from_slice(&bytes[body_i..body_i + 4]);
@@ -140,10 +140,10 @@ impl Payload {
             0x00, 0x00, // SECS
             0x00, 0x00, // FLAGS
         ]);
-        result.extend(&self.client_ip.0);
-        result.extend(&self.your_ip.0);
-        result.extend(&self.server_ip.0);
-        result.extend(&self.gateway_ip.0);
+        result.extend(&self.client_ip.octets());
+        result.extend(&self.your_ip.octets());
+        result.extend(&self.server_ip.octets());
+        result.extend(&self.gateway_ip.octets());
         // MAC address, padded to 16 bytes
         result.extend(&self.mac_addr.0);
         result.extend(&[0u8; 10]);
@@ -193,13 +193,13 @@ impl DhcpOption {
         let item = match code {
             0x01 => {
                 assert!(length == 4);
-                Self::SubnetMask(Ipv4Addr::from_bytes(&bytes[2..6]))
+                Self::SubnetMask(crate::ipv4_from_bytes(&bytes[2..6]))
             },
             0x03 => {
                 assert!(length % 4 == 0);
                 let mut items = Vec::new();
                 for i in 0..(length / 4) {
-                    items.push(Ipv4Addr::from_bytes(&bytes[2 + i * 4..2 + i * 4 + 4]));
+                    items.push(crate::ipv4_from_bytes(&bytes[2 + i * 4..2 + i * 4 + 4]));
                 }
                 Self::Routers(items)
             },
@@ -207,7 +207,7 @@ impl DhcpOption {
                 assert!(length % 4 == 0);
                 let mut items = Vec::new();
                 for i in 0..(length / 4) {
-                    items.push(Ipv4Addr::from_bytes(&bytes[2 + i * 4..2 + i * 4 + 4]));
+                    items.push(crate::ipv4_from_bytes(&bytes[2 + i * 4..2 + i * 4 + 4]));
                 }
                 Self::DnsServers(items)
             },
@@ -225,7 +225,7 @@ impl DhcpOption {
             },
             0x36 => {
                 assert!(length == 4);
-                Self::ServerId(Ipv4Addr::from_bytes(&bytes[2..6]))
+                Self::ServerId(crate::ipv4_from_bytes(&bytes[2..6]))
             },
             0x37 => {
                 let items = bytes[2..2 + length]
@@ -250,12 +250,12 @@ impl DhcpOption {
             Self::Op(op) => vec![0x35, 0x01, op as u8],
             Self::RequestedAddress(addr) => {
                 let mut result = vec![0x32, 0x04];
-                result.extend(&addr.0);
+                result.extend(&addr.octets());
                 result
             },
             Self::ServerId(id) => {
                 let mut result = vec![0x36, 0x04];
-                result.extend(&id.0);
+                result.extend(&id.octets());
                 result
             },
             Self::ParamReqList(items) => {

@@ -1,6 +1,6 @@
 use alloc::string::String;
 
-use d7net::SocketAddr;
+use d7net::{Ipv4Addr, SocketAddr};
 
 use crate::{
     ipc,
@@ -74,7 +74,7 @@ impl Stream {
     /// Connect to a given host and port.
     /// Use `port = 0` to auto-assign a free port.
     pub fn connect<A: ToSocketAddrs>(addr: A) -> Result<Self, Error> {
-        let inner = SocketInner::new(SocketAddr::ZERO)?;
+        let inner = SocketInner::new(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0))?;
         let r = inner.request(proto::Request::Connect {
             to: addr
                 .to_socket_addrs()?

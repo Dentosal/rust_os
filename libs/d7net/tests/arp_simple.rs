@@ -51,9 +51,9 @@ fn arp_simple() {
         ptype: EtherType::Ipv4,
         operation: arp::Operation::Request,
         src_hw: mac_addr,
-        src_ip: Ipv4Addr::from_bytes(&[192, 168, 10, 15]),
+        src_ip: Ipv4Addr::new(192, 168, 10, 15),
         dst_hw: MacAddr::ZERO,
-        dst_ip: Ipv4Addr::from_bytes(&[192, 168, 10, 1]),
+        dst_ip: Ipv4Addr::new(192, 168, 10, 1),
     };
 
     let ef = ethernet::Frame {

@@ -57,7 +57,7 @@ impl Interface {
                 ptype: EtherType::Ipv4,
                 operation: arp::Operation::Request,
                 src_hw: self.mac_addr,
-                src_ip: Ipv4Addr::ZERO,
+                src_ip: Ipv4Addr::UNSPECIFIED,
                 dst_hw: MacAddr::ZERO,
                 dst_ip: ip,
             })

@@ -30,9 +30,9 @@ impl Packet {
             ptype: EtherType::from_bytes(&input[2..4]),
             operation: Operation::from_bytes(&input[6..8]),
             src_hw: MacAddr::from_bytes(&input[8..8 + hlen]),
-            src_ip: Ipv4Addr::from_bytes(&input[8 + hlen..8 + hlen + plen]),
+            src_ip: crate::ipv4_from_bytes(&input[8 + hlen..8 + hlen + plen]),
             dst_hw: MacAddr::from_bytes(&input[8 + hlen + plen..8 + hlen * 2 + plen]),
-            dst_ip: Ipv4Addr::from_bytes(&input[8 + hlen * 2 + plen..8 + hlen * 2 + plen * 2]),
+            dst_ip: crate::ipv4_from_bytes(&input[8 + hlen * 2 + plen..8 + hlen * 2 + plen * 2]),
         }
     }
 
@@ -58,11 +58,11 @@ impl Packet {
         // Sender MacAddr
         result.extend(&self.src_hw.0);
         // Sender Ipv4
-        result.extend(&self.src_ip.0);
+        result.extend(&self.src_ip.octets());
         // Target MacAddr
         result.extend(&self.dst_hw.0);
         // Target Ipv4
-        result.extend(&self.dst_ip.0);
+        result.extend(&self.dst_ip.octets());
         // Return
         result
     }
@@ -116,9 +116,9 @@ mod test {
             ptype: EtherType::Ipv4,
             operation: Operation::Request,
             src_hw: MacAddr::from_bytes(&[1, 2, 3, 4, 5, 6]),
-            src_ip: Ipv4Addr::from_bytes(&[10, 0, 2, 2]),
+            src_ip: Ipv4Addr::new(10, 0, 2, 2),
             dst_hw: MacAddr::from_bytes(&[0, 0, 0, 0, 0, 0]),
-            dst_ip: Ipv4Addr::from_bytes(&[10, 0, 2, 15]),
+            dst_ip: Ipv4Addr::new(10, 0, 2, 15),
         });
 
         assert_eq!(packet.to_bytes(), example);

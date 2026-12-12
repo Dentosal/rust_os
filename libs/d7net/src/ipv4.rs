@@ -52,8 +52,8 @@ impl Header {
             flags_and_frament: u16::from_be_bytes([input[6], input[7]]),
             ttl: input[8],
             protocol: IpProtocol::try_from(input[9]).expect("Unknown IP protocol"),
-            src_ip: Ipv4Addr::from_bytes(&input[12..16]),
-            dst_ip: Ipv4Addr::from_bytes(&input[16..20]),
+            src_ip: crate::ipv4_from_bytes(&input[12..16]),
+            dst_ip: crate::ipv4_from_bytes(&input[16..20]),
         }
     }
 
@@ -67,8 +67,8 @@ impl Header {
         result.push(self.ttl);
         result.push(self.protocol as u8);
         result.extend(&u16::to_be_bytes(0)); // Checksum
-        result.extend(&self.src_ip.0);
-        result.extend(&self.dst_ip.0);
+        result.extend(&self.src_ip.octets());
+        result.extend(&self.dst_ip.octets());
         let checksum = crate::checksum::inet_checksum(&result);
         result[10..12].copy_from_slice(&u16::to_be_bytes(checksum));
         result

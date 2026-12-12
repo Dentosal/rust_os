@@ -35,7 +35,7 @@ impl Client {
                 ethertype: EtherType::Ipv4,
             },
             payload: builder::ipv4_udp::Builder::new(
-                Ipv4Addr::ZERO,
+                Ipv4Addr::UNSPECIFIED,
                 Ipv4Addr::BROADCAST,
                 68,
                 67,
@@ -61,7 +61,7 @@ impl Client {
                 ethertype: EtherType::Ipv4,
             },
             payload: builder::ipv4_udp::Builder::new(
-                Ipv4Addr::ZERO,
+                Ipv4Addr::UNSPECIFIED,
                 Ipv4Addr::BROADCAST,
                 68,
                 67,

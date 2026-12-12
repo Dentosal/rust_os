@@ -125,15 +125,9 @@ pub fn on_packet(packet: &[u8]) {
                     let udp_packet = udp::Packet::from_bytes(&ip_packet.payload);
                     println!("{:?}", udp_packet.header);
 
-                    let addr_exact = SocketAddr {
-                        host: IpAddr::V4(ip_packet.header.dst_ip),
-                        port: udp_packet.header.dst_port,
-                    };
+                    let addr_exact = SocketAddr::new(IpAddr::V4(ip_packet.header.dst_ip), udp_packet.header.dst_port);
 
-                    let addr_any_ip = SocketAddr {
-                        host: IpAddr::V4(Ipv4Addr::ZERO),
-                        port: udp_packet.header.dst_port,
-                    };
+                    let addr_any_ip = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), udp_packet.header.dst_port);
 
                     let mut net_state = NET_STATE.write();
                     if let Some(handler) = net_state
@@ -197,10 +191,7 @@ fn main() -> ! {
         }
 
         net_state.udp_handlers.insert(
-            SocketAddr {
-                host: IpAddr::V4(Ipv4Addr::ZERO),
-                port: 68,
-            },
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 68),
             handle_udp_dhcp,
         );
 
@@ -212,10 +203,7 @@ fn main() -> ! {
         }
 
         net_state.udp_handlers.insert(
-            SocketAddr {
-                host: IpAddr::V4(Ipv4Addr::ZERO),
-                port: ports::FIXED_DNS_CLIENT,
-            },
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), ports::FIXED_DNS_CLIENT),
             handle_udp_dns,
         );
     }
@@ -278,7 +266,7 @@ fn main() -> ! {
                 new_socket_tcp.handle(|bind| {
                     let mut tcp_handler = TCP_HANDLER.write();
                     // TODO: ignoring bind ip parameter for now
-                    Ok(tcp_handler.new_user_socket(bind.0.port))
+                    Ok(tcp_handler.new_user_socket(bind.0.port()))
                 }).unwrap();
             },
             // one(new_socket_udp) => {

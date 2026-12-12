@@ -1,7 +1,6 @@
 #![allow(unreachable_code)] // TODO remove this
 
 use alloc::vec::Vec;
-use core::convert::TryFrom;
 use serde::{Deserialize, Serialize};
 
 pub use d7net;
@@ -59,30 +58,21 @@ impl ToSocketAddrs for SocketAddr {
 impl ToSocketAddrs for (IpAddr, u16) {
     type Iter = impl Iterator<Item = SocketAddr>;
     fn to_socket_addrs(&self) -> Result<Self::Iter, NetworkError> {
-        Ok(core::iter::once(SocketAddr {
-            host: self.0,
-            port: self.1,
-        }))
+        Ok(core::iter::once(SocketAddr::new(self.0, self.1)))
     }
 }
 
 impl ToSocketAddrs for (Ipv4Addr, u16) {
     type Iter = impl Iterator<Item = SocketAddr>;
     fn to_socket_addrs(&self) -> Result<Self::Iter, NetworkError> {
-        Ok(core::iter::once(SocketAddr {
-            host: IpAddr::V4(self.0),
-            port: self.1,
-        }))
+        Ok(core::iter::once(SocketAddr::new(IpAddr::V4(self.0), self.1)))
     }
 }
 
 impl ToSocketAddrs for (Ipv6Addr, u16) {
     type Iter = impl Iterator<Item = SocketAddr>;
     fn to_socket_addrs(&self) -> Result<Self::Iter, NetworkError> {
-        Ok(core::iter::once(SocketAddr {
-            host: IpAddr::V6(self.0),
-            port: self.1,
-        }))
+        Ok(core::iter::once(SocketAddr::new(IpAddr::V6(self.0), self.1)))
     }
 }
 
@@ -94,8 +84,8 @@ impl ToSocketAddrs for (&str, u16) {
         let host: &str = self.0;
         let port: u16 = self.1;
 
-        if let Ok(addr) = IpAddr::try_from(host) {
-            Ok(core::iter::once(SocketAddr { host: addr, port }))
+        if let Ok(addr) = host.parse::<IpAddr>() {
+            Ok(core::iter::once(SocketAddr::new(addr, port)))
         } else {
             // Resolve address
             // TODO: ipv6 support
@@ -113,10 +103,7 @@ impl ToSocketAddrs for (&str, u16) {
             #[nested]
             match r {
                 Ok(v) => Ok(v.into_iter().map(move |a| match a {
-                    dns::QueryResult::A(addr) => SocketAddr {
-                        host: IpAddr::V4(addr),
-                        port,
-                    },
+                    dns::QueryResult::A(addr) => SocketAddr::new(IpAddr::V4(addr), port),
                     _ => unreachable!("Mismatching DNS record returned"),
                 })),
                 Err(_) => Ok(core::iter::empty()),

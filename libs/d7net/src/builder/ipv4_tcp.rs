@@ -46,8 +46,8 @@ impl Builder {
     pub fn build(mut self) -> Vec<u8> {
         self.tcp_header.checksum = 0;
         let mut cksm_buf = Vec::new();
-        cksm_buf.extend(&self.ipv4_header.src_ip.0);
-        cksm_buf.extend(&self.ipv4_header.dst_ip.0);
+        cksm_buf.extend(&self.ipv4_header.src_ip.octets());
+        cksm_buf.extend(&self.ipv4_header.dst_ip.octets());
         cksm_buf.push(0);
         cksm_buf.push(IpProtocol::TCP as u8);
         cksm_buf.extend(u16::to_be_bytes(

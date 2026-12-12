@@ -83,8 +83,12 @@ pub(crate) fn load_memory_map() -> MemoryInfo {
                 e_acpi_data
             );
 
-            // Mappable area
-            max_memory = max_memory.max(e_start + e_size);
+            // Types 1, 4 ok to use
+            let alloc_ok = e_type == 1 || e_type == 4;
+
+            if alloc_ok {
+                max_memory = max_memory.max(e_start + e_size);
+            }
 
             // Frame data, accept only full frames
             let start = page_align(PhysAddr::new(e_start), true);
@@ -98,14 +102,16 @@ pub(crate) fn load_memory_map() -> MemoryInfo {
                 continue;
             }
 
-            // Types 1, 4 ok to use
-            let alloc_ok = e_type == 1 || e_type == 4;
 
             if alloc_ok {
                 allocatable.split_and_write_entry(PhysMemoryRange::range(start..end));
             }
         }
     }
+
+    // Always cover the 32-bit MMIO hole (LAPIC, IOAPIC, BIOS, PCI BARs),
+    // as these are accessed through the higher half physical memory mapping
+    let max_memory = max_memory.max(0x1_0000_0000);
 
     // TODO: Check that required memory regions exist
 

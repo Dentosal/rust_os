@@ -6,8 +6,6 @@
 #![deny(clippy::missing_safety_doc)]
 // no_std
 #![no_std]
-// Unstable features
-#![feature(allocator_api)]
 
 #[macro_use]
 extern crate alloc;

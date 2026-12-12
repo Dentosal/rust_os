@@ -9,7 +9,7 @@ use crate::memory::prelude::{PhysAddr, VirtAddr};
 const SCREEN_HEIGHT: usize = 25;
 const SCREEN_WIDTH: usize = 80;
 pub const VGA_BUFFER_ADDR_U64: u64 = 0xb8000;
-pub const VGA_BUFFER_PHYSADDR: PhysAddr = unsafe { PhysAddr::new_unchecked(VGA_BUFFER_ADDR_U64) };
+pub const VGA_BUFFER_PHYSADDR: PhysAddr = unsafe { PhysAddr::new_unsafe(VGA_BUFFER_ADDR_U64) };
 pub const VGA_BUFFER_VIRTADDR: VirtAddr = unsafe { VirtAddr::new_unsafe(VGA_BUFFER_ADDR_U64) };
 
 /// A VGA color

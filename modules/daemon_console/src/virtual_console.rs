@@ -2,7 +2,7 @@ use alloc::borrow::ToOwned;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::ptr::Unique;
+use core::ptr::NonNull;
 
 use super::{keyboard::EventAction, vga};
 use d7keymap::{KeyAction, KeySymbol};
@@ -61,7 +61,7 @@ impl Output {
     }
 
     /// Render to vga buffer
-    pub fn render(&mut self, buffer: &mut Unique<vga::Buffer>) {
+    pub fn render(&mut self, buffer: &mut NonNull<vga::Buffer>) {
         let color = vga::CellColor::new(vga::Color::White, vga::Color::Black);
         let mut it = self.lines.iter().rev().take(25).rev();
         let empty = Vec::new();
@@ -141,7 +141,7 @@ impl VirtualConsole {
         }
     }
 
-    pub fn render(&mut self, buffer: &mut Unique<vga::Buffer>) {
+    pub fn render(&mut self, buffer: &mut NonNull<vga::Buffer>) {
         // Build last line from the input and last line
         let mut s = self.output.clone();
         s.write_str(&self.input.input_buffer.as_bytes());

@@ -9,7 +9,7 @@ pub fn allocate(size_pages: usize) -> Allocation {
     let start = allocator::allocate(size_pages as u64);
     Allocation {
         start,
-        end: start + size_pages * (PAGE_SIZE_BYTES as usize),
+        end: start + size_pages as u64 * PAGE_SIZE_BYTES,
     }
 }
 

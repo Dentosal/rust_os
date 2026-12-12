@@ -2,7 +2,7 @@
 //! and then reponds to device queries
 
 #![no_std]
-#![feature(allocator_api)]
+
 #![deny(unused_must_use)]
 
 #[macro_use]
@@ -33,7 +33,7 @@ struct ConfigDeviceDriver {
     executable: String,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     syscall::debug_print("PCI driver starting");
 

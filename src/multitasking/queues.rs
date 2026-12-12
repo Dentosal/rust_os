@@ -202,7 +202,7 @@ impl Queues {
                 .wait_process
                 .iter()
                 .filter_map(|(pid, ws)| {
-                    if wait_ids.iter().any(|w| ws.contains(w)) {
+                    if wait_ids.iter().any(|w| ws.contains(*w)) {
                         None
                     } else {
                         Some(pid)
@@ -218,7 +218,7 @@ impl Queues {
                 .wait_event
                 .iter()
                 .filter_map(|(eid, ws)| {
-                    if wait_ids.iter().any(|w| ws.contains(w)) {
+                    if wait_ids.iter().any(|w| ws.contains(*w)) {
                         None
                     } else {
                         Some(eid)

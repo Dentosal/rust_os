@@ -21,7 +21,7 @@ log = "0.4"
 git = "https://github.com/Dentosal/cpuio-rs"
 
 [dependencies.hashbrown]
-version = "0.7"
+version = "0.17"
 features = ["nightly", "inline-more", "serde"]
 
 [dependencies.libd7]

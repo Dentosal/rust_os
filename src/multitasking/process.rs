@@ -125,7 +125,7 @@ impl Process {
         log::trace!(
             "Reading process memory at {:x}..{:x} (len={:x})",
             ptr,
-            ptr + len,
+            ptr + len as u64,
             len
         );
 
@@ -176,7 +176,7 @@ impl Process {
         log::trace!(
             "Writing process memory at {:x}..{:x} (len={:x})",
             ptr,
-            ptr + len,
+            ptr + len as u64,
             len
         );
 
@@ -255,7 +255,7 @@ impl Process {
 
         for i in 0..size_pages {
             let offset = i * (PAGE_SIZE_BYTES as usize);
-            let proc_frame_start = area_ptr + offset;
+            let proc_frame_start = area_ptr + offset as u64;
 
             log::debug!("mem_alloc: checking {:p}", proc_frame_start);
 
@@ -281,7 +281,7 @@ impl Process {
                     self.page_table
                         .map_to(
                             proc_pt_vaddr,
-                            Page::from_start_address(area_ptr + offset).unwrap(),
+                            Page::from_start_address(area_ptr + offset as u64).unwrap(),
                             PhysFrame::from_start_address_unchecked(phys_start),
                             pt_flags,
                         )
@@ -298,7 +298,7 @@ impl Process {
                     self.page_table
                         .map_to(
                             proc_pt_vaddr,
-                            Page::from_start_address(area_ptr + offset).unwrap(),
+                            Page::from_start_address(area_ptr + offset as u64).unwrap(),
                             PhysFrame::from_start_address_unchecked(allocation.phys_start()),
                             pt_flags,
                         )
@@ -336,7 +336,7 @@ impl Process {
         let proc_pt_vaddr = phys_to_virt(self.page_table.phys_addr);
 
         for i in 0..size_pages {
-            let offset = i * (PAGE_SIZE_BYTES as usize);
+            let offset = (i as u64) * PAGE_SIZE_BYTES;
             let proc_frame_start = area_ptr + offset;
             if let Some(phys_start) =
                 unsafe { self.page_table.translate(proc_pt_vaddr, proc_frame_start) }
@@ -401,8 +401,8 @@ unsafe fn create_process(
     let inthandler_tmpvar = 1;
     let iretq_structure = 5;
     let stack_items_fixed = registers_popped + inthandler_tmpvar + iretq_structure;
-    let process_stack_end = PROCESS_STACK + stack_size_bytes - args_size_in_memory;
-    let process_init_rsp = process_stack_end - (stack_items_fixed * 8);
+    let process_stack_end = PROCESS_STACK + stack_size_bytes as u64 - args_size_in_memory as u64;
+    let process_init_rsp = process_stack_end - (stack_items_fixed * 8) as u64;
 
     log::trace!("init rsp {:p}", process_init_rsp);
 

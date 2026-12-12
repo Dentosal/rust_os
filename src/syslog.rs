@@ -46,6 +46,7 @@ static mut PORT_E9: PortE9 = PortE9;
 macro_rules! e9_print {
     ($fmt:expr, $($arg:tt)*) => (
         unsafe {
+            #[allow(static_mut_refs)]
             PORT_E9.write_fmt(format_args!(concat!($fmt, "\n"), $($arg)*)).unwrap()
         }
     );
@@ -92,6 +93,7 @@ static mut UART: Uart = Uart;
 macro_rules! uart_print {
     ($fmt:expr, $($arg:tt)*) => (
         unsafe {
+            #[allow(static_mut_refs)]
             UART.write_fmt(format_args!(concat!($fmt, "\n"), $($arg)*)).unwrap()
         }
     );

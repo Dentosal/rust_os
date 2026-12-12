@@ -52,7 +52,7 @@ impl Allocator {
             }
 
             return DMARegion {
-                start: DMA_MEMORY_START + start * DMA_BLOCK_SIZE,
+                start: DMA_MEMORY_START + (start * DMA_BLOCK_SIZE) as u64,
                 size_blocks,
             };
         }

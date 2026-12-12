@@ -1,5 +1,5 @@
 #![no_std]
-#![feature(allocator_api)]
+
 #![feature(no_more_cas)]
 #![deny(unused_must_use)]
 
@@ -20,7 +20,7 @@ use crate::cache::DiskAccess;
 use crate::cursor::DiskCursor;
 use crate::disk::Disk;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     log::info!("daemon starting");
 

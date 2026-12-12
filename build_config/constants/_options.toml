@@ -25,7 +25,7 @@ format.boolean = ["true", "false"]
 formatter = ["rustfmt"]
 
 [lang.rust.type.PhysAddr]
-value_prefix = "unsafe {PhysAddr::new_unchecked("
+value_prefix = "unsafe {PhysAddr::new_unsafe("
 value_suffix = ")}"
 format.integer = { radix = "hex", underscores = 4 }
 import = ["x86_64::PhysAddr"]

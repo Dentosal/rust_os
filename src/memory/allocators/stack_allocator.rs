@@ -28,7 +28,7 @@ pub fn alloc_stack(size_in_pages: usize) -> Stack {
     // Allocate and map the physical frames (not the guard page)
     let start_page = Page::from_start_address(v.start + PAGE_SIZE_BYTES).unwrap();
     let end_page =
-        Page::from_start_address(v.start + size_in_pages * PAGE_SIZE_BYTES as usize).unwrap();
+        Page::from_start_address(v.start + size_in_pages as u64 * PAGE_SIZE_BYTES).unwrap();
 
     let mut page_map = PAGE_MAP.lock();
     for page in Page::range_inclusive(start_page, end_page) {

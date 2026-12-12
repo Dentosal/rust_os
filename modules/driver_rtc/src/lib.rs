@@ -1,7 +1,7 @@
 //! CMOS RTC support
 
 #![no_std]
-#![feature(allocator_api)]
+
 #![deny(unused_must_use)]
 
 extern crate alloc;
@@ -161,7 +161,7 @@ fn get_current_time(config: (Mode, HoursMode)) -> NaiveDateTime {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     log::debug!("RTC driver starting");
 

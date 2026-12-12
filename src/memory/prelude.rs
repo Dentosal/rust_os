@@ -49,7 +49,7 @@ pub const PT_PADDR_INT: u64 = 0x1000_0000;
 
 /// Physical address of the page table area
 /// This pointer itself points to P4 table.
-pub const PT_PADDR: PhysAddr = unsafe { PhysAddr::new_unchecked(PT_PADDR_INT) };
+pub const PT_PADDR: PhysAddr = unsafe { PhysAddr::new_unsafe(PT_PADDR_INT) };
 
 // Require P2 alignment
 static_assertions::const_assert!(PT_PADDR_INT % 0x1_000_000 == 0);

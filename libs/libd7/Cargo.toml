@@ -22,7 +22,7 @@ version = "0.7"
 features = ["transpose_methods"]
 
 [dependencies.hashbrown]
-version = "0.11"
+version = "0.17"
 features = ["nightly", "inline-more", "serde"]
 
 [dependencies.serde]

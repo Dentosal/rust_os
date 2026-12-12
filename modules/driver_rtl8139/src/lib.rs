@@ -1,5 +1,5 @@
 #![no_std]
-#![feature(allocator_api)]
+
 #![allow(unused_imports, dead_code)]
 #![deny(unused_must_use)]
 
@@ -18,7 +18,7 @@ use libd7::{ipc, process::ProcessId, select, syscall};
 mod dma;
 mod rtl8139;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     syscall::debug_print("RTL8139 driver starting");
 

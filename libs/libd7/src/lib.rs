@@ -8,12 +8,10 @@
 #![no_std]
 // Unstable features
 #![feature(alloc_error_handler)]
-#![feature(allocator_api)]
 #![feature(slice_ptr_get)]
 #![feature(impl_trait_in_assoc_type)]
 #![feature(trait_alias, type_alias_impl_trait)]
 #![feature(stmt_expr_attributes)]
-#![feature(never_type)]
 #![feature(int_roundings)]
 
 mod allocator;
@@ -73,7 +71,7 @@ impl log::Log for SimpleLogger {
 
 static LOGGER: SimpleLogger = SimpleLogger;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn _start() {
     log::set_logger(&LOGGER)
         .map(|()| log::set_max_level(LevelFilter::Trace))

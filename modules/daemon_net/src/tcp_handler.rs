@@ -307,7 +307,7 @@ impl TcpHandler {
                         .sockets
                         .remove(&socket_id)
                         .expect("Socket has been removed incorrectly");
-                    let _ = self.bindings.drain_filter(|_, b| *b == socket_id);
+                    let _ = self.bindings.extract_if(|_, b| *b == socket_id);
                     let r = s.call_abort().map(|()| Reply::NoData).map_err(|e| e.into());
                     let _ = reply_ctx.reply(r); // Ignore client errors after remove
                     return false;

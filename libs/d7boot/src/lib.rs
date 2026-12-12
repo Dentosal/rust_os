@@ -92,7 +92,7 @@ unsafe fn check_elf() {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn d7boot() {
     // Location info
     let initrd_start_sector = (*(INITRD_SPLIT_SECTOR_PTR as *const u32)) as usize;

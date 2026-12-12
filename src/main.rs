@@ -27,14 +27,11 @@
 // Unstable features
 #![feature(abi_x86_interrupt)]
 #![feature(alloc_error_handler)]
-#![feature(allocator_api)]
-#![feature(box_patterns)]
 #![feature(core_intrinsics)]
 #![feature(lang_items)]
-#![feature(ptr_internals, ptr_metadata)]
+#![feature(ptr_metadata)]
 #![feature(stmt_expr_attributes)]
 #![feature(trait_alias)]
-#![feature(inline_const)]
 #![feature(int_roundings)]
 
 use core::alloc::Layout;
@@ -73,7 +70,7 @@ mod time;
 use self::multitasking::SCHEDULER;
 
 /// The kernel main function
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_main() -> ! {
     rreset!();
     rprintln!("Initializing the system...\n");
@@ -124,13 +121,13 @@ pub extern "C" fn rust_main() -> ! {
 
 /// Used by new AP core for setting up a stack
 #[cfg(not(test))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_ap_get_stack() -> u64 {
     smp::ap_take_stack()
 }
 /// Main function for other cores
 #[cfg(not(test))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_ap_main() -> ! {
     log::info!("AP core online, getting id...");
     let processor_id = smp::current_processor_id();

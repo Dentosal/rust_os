@@ -192,7 +192,7 @@ impl Services {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     println!("Service daemon starting");
 

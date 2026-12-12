@@ -611,7 +611,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 unsafe {
                     let proc_pt = phys_to_virt(process.page_table.phys_addr);
 
-                    for (i, frame) in frames.enumerate() {
+                    for (i, frame) in frames.into_iter().enumerate() {
                         process
                             .page_table
                             .map_to(

@@ -7,7 +7,6 @@
 //! TODO: color support
 
 #![no_std]
-#![feature(ptr_internals)]
 #![deny(unused_must_use)]
 
 #[macro_use]
@@ -53,7 +52,7 @@ impl Console {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     println!("Console daemon starting");
 

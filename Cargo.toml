@@ -3,10 +3,10 @@ name = "d7os"
 version = "0.1.0"
 authors = ["Hannes Karppila <hannes.karppila@gmail.com>"]
 publish = false
-edition = "2018"
+edition = "2024"
 
 # https://doc.rust-lang.org/nightly/cargo/reference/features.html#feature-resolver-version-2
-resolver = "2"
+resolver = "3"
 
 [profile.dev]
 panic = "abort"
@@ -41,7 +41,7 @@ aml = "0.16.1"
 git = "https://github.com/Dentosal/cpuio-rs"
 
 [dependencies.hashbrown]
-version = "0.11"
+version = "0.17"
 features = ["nightly", "inline-more", "serde"]
 
 [dependencies.serde]

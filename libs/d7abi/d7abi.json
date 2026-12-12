@@ -9,7 +9,7 @@
   "linker": "ld.lld",
   "linker-flavor": "ld",
   "features": "-mmx,-sse,+soft-float",
-  "rustc-abi": "x86-softfloat",
+  "rustc-abi": "softfloat",
   "disable-redzone": true,
   "panic-strategy": "abort"
 }

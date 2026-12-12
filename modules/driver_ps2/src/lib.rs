@@ -1,5 +1,5 @@
 #![no_std]
-#![feature(allocator_api)]
+
 #![deny(unused_must_use)]
 
 extern crate alloc;
@@ -14,7 +14,7 @@ mod state;
 
 use self::keyboard::Keyboard;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     syscall::debug_print("PS/2 driver starting");
 

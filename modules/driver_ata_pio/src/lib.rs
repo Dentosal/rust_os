@@ -1,5 +1,5 @@
 #![no_std]
-#![feature(allocator_api)]
+
 #![deny(unused_must_use)]
 
 #[macro_use]
@@ -13,7 +13,7 @@ use libd7::{ipc, select};
 
 mod ata_pio;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     log::info!("driver starting");
 

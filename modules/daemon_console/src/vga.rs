@@ -1,5 +1,5 @@
 use core::mem;
-use core::ptr::Unique;
+use core::ptr::NonNull;
 use volatile::Volatile;
 
 use libd7::{syscall, PhysAddr, VirtAddr};
@@ -85,7 +85,7 @@ impl Buffer {
 
 /// # Safety
 /// Must be only called once. Modifies kernel page tables.
-pub unsafe fn get_hardware_buffer() -> Unique<Buffer> {
+pub unsafe fn get_hardware_buffer() -> NonNull<Buffer> {
     syscall::mmap_physical(
         // Assumes 2MiB pages, so that 0xb8000 falls on the first page
         PhysAddr::new(0),
@@ -94,5 +94,5 @@ pub unsafe fn get_hardware_buffer() -> Unique<Buffer> {
         syscall::MemoryProtectionFlags::READ | syscall::MemoryProtectionFlags::WRITE,
     )
     .unwrap();
-    Unique::new_unchecked((VIRTUAL_ADDR + HARDWARE_BUFFER_ADDR).as_mut_ptr())
+    NonNull::new_unchecked((VIRTUAL_ADDR + HARDWARE_BUFFER_ADDR).as_mut_ptr())
 }

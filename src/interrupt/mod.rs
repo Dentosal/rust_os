@@ -73,7 +73,7 @@ pub unsafe fn write_process_dts(dst: VirtAddr, idt_table: VirtAddr) {
     for index in 0..idt::ENTRY_COUNT {
         let table_offset = index as u64 * idt_table_entry_size; // Jump table offset
         ptr::write(
-            (dst + index * idt_desc_size).as_mut_ptr(),
+            (dst + (index * idt_desc_size) as u64).as_mut_ptr(),
             idt::Descriptor::new(
                 true,
                 idt_table.as_u64() + table_offset,
@@ -86,8 +86,8 @@ pub unsafe fn write_process_dts(dst: VirtAddr, idt_table: VirtAddr) {
     // Write GDT
     let gdt_null_entry = GDTF::empty();
     let gdt_kernel_code = GDTF::USER_SEGMENT | GDTF::PRESENT | GDTF::EXECUTABLE | GDTF::LONG_MODE;
-    ptr::write((dst + idt_size_bytes).as_mut_ptr(), gdt_null_entry);
-    ptr::write((dst + (idt_size_bytes + 8)).as_mut_ptr(), gdt_kernel_code);
+    ptr::write((dst + idt_size_bytes as u64).as_mut_ptr(), gdt_null_entry);
+    ptr::write((dst + (idt_size_bytes + 8) as u64).as_mut_ptr(), gdt_kernel_code);
 }
 
 /// Setup kernel-mode interrupt handling

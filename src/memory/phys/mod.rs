@@ -38,7 +38,7 @@ impl Drop for Allocation {
 impl Allocation {
     /// Leaks this allocation, making it impossible to deallocate
     pub fn leak(self) -> PhysMemoryRange {
-        let result = PhysMemoryRange::range(self.start..self.start + self.layout.size());
+        let result = PhysMemoryRange::range(self.start..self.start + self.layout.size() as u64);
         core::mem::forget(self);
         result
     }
@@ -53,7 +53,7 @@ impl Allocation {
 
     pub unsafe fn from_mapped(start: *mut u8, layout: Layout) -> Self {
         Self {
-            start: PhysAddr::new_unchecked(undo_offset_ptr(start) as u64),
+            start: PhysAddr::new_unsafe(undo_offset_ptr(start) as u64),
             layout,
         }
     }

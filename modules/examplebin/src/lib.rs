@@ -1,5 +1,5 @@
 #![no_std]
-#![feature(allocator_api)]
+
 #![deny(unused_must_use)]
 
 #[macro_use]
@@ -19,7 +19,7 @@ use libd7::{
     syscall,
 };
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> u64 {
     let pid = syscall::get_pid();
 

@@ -5,7 +5,6 @@ extern crate d7initrd;
 use std::env;
 use std::fs::{File, OpenOptions};
 use std::io::{prelude::*, SeekFrom};
-use std::u64;
 
 use d7initrd::*;
 

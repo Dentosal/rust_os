@@ -26,7 +26,7 @@ impl Keyboard {
 
     pub fn process_event(&mut self, event: KeyboardEvent) -> EventAction {
         if let Some(keysym) = self.keycodes.clone().get(&event.keycode) {
-            if self.keymap.modifiers.contains(&keysym) {
+            if self.keymap.modifiers.contains(keysym) {
                 if event.release {
                     self.pressed_modifiers.remove(keysym);
                 } else {

@@ -59,6 +59,10 @@ if [ -d "/mnt/c/Windows" ]; then
     # This is Windows subsystem for Linux
     qemucmd='qemu-system-x86_64.exe'
     vboxcmd='VBoxManage.exe'
+elif [[ $(uname -m) == 'arm64' ]]; then
+    # Apple silicon (M-series mac), no KVM
+    qemucmd='qemu-system-x86_64'
+    vboxcmd='VirtualBox'
 else
     # Generic posix, assume kvm is available
     qemucmd='qemu-system-x86_64 --enable-kvm'
@@ -95,7 +99,7 @@ else
     flags="-cpu max -smp 4 -m 4G -no-reboot -no-shutdown"
     flags="$flags -drive file=build/disk.img,format=raw,if=ide"
     flags="$flags -nic user,model=rtl8139,hostfwd=tcp::5555-:22"
-    flags="$flags -monitor stdio -serial file:CON"
+    # flags="$flags -monitor stdio -serial file:CON"
 
     if [ $flag_debug -eq 1 ]
     then

@@ -155,7 +155,7 @@ def cmd_cargo_cross_bin(
         command=[
             f"cd {pdir.resolve(strict=True)}",
             f"cargo build --target {target_json.resolve(strict=True)} --color=always --release"
-            + " -Z build-std=core,alloc  -Z build-std-features=compiler-builtins-mem"
+            + " -Z build-std=core,alloc -Zjson-target-spec  -Z build-std-features=compiler-builtins-mem"
             + (f" --features {features}" if features else ""),
             "cd -",
         ],
@@ -176,7 +176,7 @@ def cmd_cargo_cross_lib(
         command=[
             f"cd {pdir.resolve(strict=True)}",
             f"cargo build --target {target_json.resolve(strict=True)} --color=always --release"
-            + " -Z build-std=core,alloc  -Z build-std-features=compiler-builtins-mem"
+            + " -Z build-std=core,alloc -Zjson-target-spec -Z build-std-features=compiler-builtins-mem"
             + (f" --features {features}" if features else ""),
             "cd -",
         ],

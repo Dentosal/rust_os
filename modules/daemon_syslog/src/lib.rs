@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 
 use libd7::{ipc, process::ProcessId, select, syscall};
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     println!("Syslog daemon starting");
 

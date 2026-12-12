@@ -1,6 +1,5 @@
 use core::fmt;
 use core::num::NonZeroU64;
-use core::u64;
 use serde::{Deserialize, Serialize};
 use x86_64::structures::idt::InterruptStackFrameValue;
 use x86_64::structures::idt::PageFaultErrorCode;

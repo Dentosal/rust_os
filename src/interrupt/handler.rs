@@ -63,7 +63,7 @@ pub(super) unsafe fn exception_pf(stack_frame: &InterruptStackFrame, error_code:
         "Exception: Page Fault with error code {:?} ({:?}) at {:#x} (cpu {})\n{:#?}",
         error_code,
         PageFaultErrorCode::from_bits(error_code).expect("#PF code invalid"),
-        x86_64::registers::control::Cr2::read().as_u64(),
+        x86_64::registers::control::Cr2::read().expect("Invalid CR2 value").as_u64(),
         smp::current_processor_id(),
         *stack_frame
     );
@@ -284,7 +284,7 @@ pub(super) unsafe extern "C" fn process_interrupt() {
     );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn process_interrupt_inner(
     interrupt: u8, process_rsp: u64, page_table: u64,
     stack_frame_ptr: *const InterruptStackFrameValue, error_code: u32,
@@ -292,7 +292,7 @@ unsafe extern "C" fn process_interrupt_inner(
     use x86_64::registers::control::Cr2;
 
     let stack_frame: InterruptStackFrameValue = (*stack_frame_ptr).clone();
-    let page_table = PhysAddr::new_unchecked(page_table);
+    let page_table = PhysAddr::new_unsafe(page_table);
     let process_rsp = VirtAddr::new_unsafe(process_rsp);
 
     let pid = {
@@ -407,7 +407,7 @@ unsafe extern "C" fn process_interrupt_inner(
                 pid,
                 process::Error::PageFault(
                     stack_frame,
-                    Cr2::read(),
+                    Cr2::read().expect("Invalid CR2 address"),
                     PageFaultErrorCode::from_bits(error_code as u64)
                         .expect("Invalid page fault error code"),
                 ),

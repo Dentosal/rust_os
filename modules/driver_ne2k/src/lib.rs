@@ -1,5 +1,5 @@
 #![no_std]
-#![feature(allocator_api)]
+
 #![allow(dead_code)]
 #![deny(unused_must_use)]
 
@@ -16,7 +16,7 @@ use libd7::{ipc, select, syscall};
 
 mod ne2k;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     syscall::debug_print("Ne2k driver starting");
 

@@ -1,5 +1,5 @@
 // Features
-#![feature(allocator_api)]
+
 // No-std
 #![cfg_attr(not(test), no_std)]
 

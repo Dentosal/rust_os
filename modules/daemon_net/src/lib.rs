@@ -160,7 +160,7 @@ lazy_static::lazy_static! {
     static ref TCP_HANDLER: RwLock<TcpHandler> = RwLock::new(TcpHandler::new());
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 fn main() -> ! {
     println!("Network daemon starting");
 

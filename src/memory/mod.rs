@@ -41,61 +41,63 @@ pub fn can_allocate() -> bool {
 
 /// # Safety: the caller must ensure that this is called only once
 pub unsafe fn init() {
-    // Receive raw kernel elf image data before it's overwritten
-    let elf_metadata = unsafe { elf_parser::parse_kernel_elf() };
-
-    // Receive memory map before it's overwritten
-    let memory_info = map::load_memory_map();
-
-    // initalize paging system
     unsafe {
-        paging::enable_nxe();
-        paging::enable_write_protection();
-    }
+        // Receive raw kernel elf image data before it's overwritten
+        let elf_metadata = unsafe { elf_parser::parse_kernel_elf() };
 
-    // Remap kernel and get page table
-    unsafe { paging::init(elf_metadata) };
+        // Receive memory map before it's overwritten
+        let memory_info = map::load_memory_map();
 
-    // Map all physical memory to the higher half
-    let a = PhysFrame::from_start_address(PhysAddr::zero()).unwrap();
-    let b = PhysFrame::containing_address(PhysAddr::new(memory_info.max_memory));
-    {
-        let mut page_map = paging::PAGE_MAP.try_lock().unwrap();
-        for frame in PhysFrame::range_inclusive(a, b) {
-            let f_u64 = frame.start_address().as_u64();
-            let page = Page::from_start_address(VirtAddr::new(
-                constants::HIGHER_HALF_START.as_u64() + f_u64,
-            ))
-            .unwrap();
+        // initalize paging system
+        unsafe {
+            paging::enable_nxe();
+            paging::enable_write_protection();
+        }
 
-            unsafe {
-                page_map
-                    .map_to(
-                        PT_VADDR,
-                        page,
-                        frame,
-                        Flags::PRESENT | Flags::WRITABLE | Flags::NO_EXECUTE,
-                    )
-                    .flush(); // TODO: flush all at once
+        // Remap kernel and get page table
+        unsafe { paging::init(elf_metadata) };
+
+        // Map all physical memory to the higher half
+        let a = PhysFrame::from_start_address(PhysAddr::zero()).unwrap();
+        let b = PhysFrame::containing_address(PhysAddr::new(memory_info.max_memory));
+        {
+            let mut page_map = paging::PAGE_MAP.try_lock().unwrap();
+            for frame in PhysFrame::range_inclusive(a, b) {
+                let f_u64 = frame.start_address().as_u64();
+                let page = Page::from_start_address(VirtAddr::new(
+                    constants::HIGHER_HALF_START.as_u64() + f_u64,
+                ))
+                .unwrap();
+
+                unsafe {
+                    page_map
+                        .map_to(
+                            PT_VADDR,
+                            page,
+                            frame,
+                            Flags::PRESENT | Flags::WRITABLE | Flags::NO_EXECUTE,
+                        )
+                        .flush(); // TODO: flush all at once
+                }
             }
         }
+
+        // Initialize frame allocator
+        self::phys::init(memory_info.allocatable);
+
+        // Set allocations available
+        ALLOCATOR_READY.store(true, Ordering::Release);
+        log::debug!("Allocation is now available");
+
+        // InitRD
+        crate::initrd::init(elf_metadata);
+
+        // Prepare a kernel stack for syscalls
+        syscall_stack::init();
+
+        // Load process switching code
+        process_common_code::init();
     }
-
-    // Initialize frame allocator
-    self::phys::init(memory_info.allocatable);
-
-    // Set allocations available
-    ALLOCATOR_READY.store(true, Ordering::Release);
-    log::debug!("Allocation is now available");
-
-    // InitRD
-    crate::initrd::init(elf_metadata);
-
-    // Prepare a kernel stack for syscalls
-    syscall_stack::init();
-
-    // Load process switching code
-    process_common_code::init();
 }
 
 /// Convert PhysAddr to VirtAddr, only accessible in by the kernel,

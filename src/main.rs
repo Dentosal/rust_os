@@ -27,12 +27,9 @@
 // Unstable features
 #![feature(abi_x86_interrupt)]
 #![feature(alloc_error_handler)]
-#![feature(core_intrinsics)]
-#![feature(lang_items)]
 #![feature(ptr_metadata)]
 #![feature(stmt_expr_attributes)]
 #![feature(trait_alias)]
-#![feature(int_roundings)]
 
 use core::alloc::Layout;
 use core::arch::asm;
@@ -123,7 +120,9 @@ pub extern "C" fn rust_main() -> ! {
 #[cfg(not(test))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_ap_get_stack() -> u64 {
-    smp::ap_take_stack()
+    unsafe {
+        smp::ap_take_stack()
+    }
 }
 /// Main function for other cores
 #[cfg(not(test))]
@@ -223,35 +222,37 @@ fn panic(info: &PanicInfo) -> ! {
 
 #[inline(never)]
 pub unsafe fn stack_trace() {
-    let mut rbp: usize;
-    core::arch::asm!("mov {}, rbp", out(reg) rbp);
+    unsafe {
+        let mut rbp: usize;
+        core::arch::asm!("mov {}, rbp", out(reg) rbp);
 
-    log::error!("TRACE: {:>016X}", rbp);
-    //Maximum 64 frames
-    for _frame in 0..64 {
-        if let Some(rip_rbp) = rbp.checked_add(core::mem::size_of::<usize>()) {
-            if let Ok(_rbp_virt) = x86_64::VirtAddr::try_new(rbp as u64) {
-                if let Ok(_rip_rbp_virt) = x86_64::VirtAddr::try_new(rip_rbp as u64) {
-                    // TODO: check that rbp, rip_rbp are canonical and map to an addr
-                    let rip = *(rip_rbp as *const usize);
-                    if rip == 0 {
-                        log::error!(" {:>016X}: EMPTY RETURN", rbp);
+        log::error!("TRACE: {:>016X}", rbp);
+        //Maximum 64 frames
+        for _frame in 0..64 {
+            if let Some(rip_rbp) = rbp.checked_add(core::mem::size_of::<usize>()) {
+                if let Ok(_rbp_virt) = x86_64::VirtAddr::try_new(rbp as u64) {
+                    if let Ok(_rip_rbp_virt) = x86_64::VirtAddr::try_new(rip_rbp as u64) {
+                        // TODO: check that rbp, rip_rbp are canonical and map to an addr
+                        let rip = *(rip_rbp as *const usize);
+                        if rip == 0 {
+                            log::error!(" {:>016X}: EMPTY RETURN", rbp);
+                            break;
+                        }
+                        log::error!("  {:>016X}: {:>016X}", rbp, rip);
+                        rbp = *(rbp as *const usize);
+                        // TODO: resolve symbol by rip if the symbol map is available
+                    } else {
+                        log::error!("  {:>016X}: GP", rip_rbp);
                         break;
                     }
-                    log::error!("  {:>016X}: {:>016X}", rbp, rip);
-                    rbp = *(rbp as *const usize);
-                    // TODO: resolve symbol by rip if the symbol map is available
                 } else {
-                    log::error!("  {:>016X}: GP", rip_rbp);
+                    log::error!("  {:>016X}: GUARD PAGE", rbp);
                     break;
                 }
-            } else {
-                log::error!("  {:>016X}: GUARD PAGE", rbp);
-                break;
             }
         }
+        log::error!("TRACE OVER");
     }
-    log::error!("TRACE OVER");
 }
 
 // Static assert assumptions

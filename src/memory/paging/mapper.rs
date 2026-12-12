@@ -124,20 +124,22 @@ impl PageMap {
     /// * `curr_addr`: Virtual address of this table accessible with the current page tables
     /// * `addr`: Virtual address to resolve
     pub unsafe fn translate(&self, curr_addr: VirtAddr, addr: VirtAddr) -> Option<PhysAddr> {
-        let p4: &PageTable = &*curr_addr.as_ptr();
+        unsafe {
+            let p4: &PageTable = &*curr_addr.as_ptr();
 
-        let next_addr = opt_addr!(p4[addr.p4_index()])?;
-        let offset = next_addr - self.p4_addr();
-        let p3: &PageTable = &*(curr_addr + offset).as_ptr();
+            let next_addr = opt_addr!(p4[addr.p4_index()])?;
+            let offset = next_addr - self.p4_addr();
+            let p3: &PageTable = &*(curr_addr + offset).as_ptr();
 
-        let next_addr = opt_addr!(p3[addr.p3_index()])?;
-        let offset = next_addr - self.p4_addr();
-        let p2: &PageTable = &*(curr_addr + offset).as_ptr();
+            let next_addr = opt_addr!(p3[addr.p3_index()])?;
+            let offset = next_addr - self.p4_addr();
+            let p2: &PageTable = &*(curr_addr + offset).as_ptr();
 
-        let next_addr = opt_addr!(p2[addr.p2_index()])?;
-        assert!(p2[addr.p2_index()].flags().contains(Flags::HUGE_PAGE));
+            let next_addr = opt_addr!(p2[addr.p2_index()])?;
+            assert!(p2[addr.p2_index()].flags().contains(Flags::HUGE_PAGE));
 
-        Some(next_addr)
+            Some(next_addr)
+        }
     }
 
     #[inline(always)]
@@ -148,35 +150,39 @@ impl PageMap {
     /// Sets the current table as the active page table
     #[inline(always)]
     pub(super) unsafe fn activate(&self) {
-        set_active_table(self.p4_addr());
+        unsafe {
+            set_active_table(self.p4_addr());
+        }
     }
 
     /// Removes a mapping
     pub unsafe fn unmap(&mut self, curr_addr: VirtAddr, page: Page) -> MapperFlush<pg::Size2MiB> {
-        let i4 = page.p4_index();
-        let i3 = page.p3_index();
-        let i2 = page.p2_index();
+        unsafe {
+            let i4 = page.p4_index();
+            let i3 = page.p3_index();
+            let i2 = page.p2_index();
 
-        let p4: &mut PageTable = &mut *curr_addr.as_mut_ptr();
-        let offset: isize = (curr_addr.as_u64() as isize) - (self.p4_addr().as_u64() as isize);
+            let p4: &mut PageTable = &mut *curr_addr.as_mut_ptr();
+            let offset: isize = (curr_addr.as_u64() as isize) - (self.p4_addr().as_u64() as isize);
 
-        if p4[i4].is_unused() {
-            panic!("Unmap nonexistent: P3 missing");
+            if p4[i4].is_unused() {
+                panic!("Unmap nonexistent: P3 missing");
+            }
+
+            let p3: &mut PageTable =
+                &mut *((p4[i4].addr().as_u64() as isize + offset) as *mut PageTable);
+
+            if p3[i3].is_unused() {
+                panic!("Unmap nonexistent: P2 missing");
+            }
+            let p2: &mut PageTable =
+                &mut *((p3[i3].addr().as_u64() as isize + offset) as *mut PageTable);
+
+            // Unmap the address
+            p2[i2].set_unused();
+
+            MapperFlush::new(page)
         }
-
-        let p3: &mut PageTable =
-            &mut *((p4[i4].addr().as_u64() as isize + offset) as *mut PageTable);
-
-        if p3[i3].is_unused() {
-            panic!("Unmap nonexistent: P2 missing");
-        }
-        let p2: &mut PageTable =
-            &mut *((p3[i3].addr().as_u64() as isize + offset) as *mut PageTable);
-
-        // Unmap the address
-        p2[i2].set_unused();
-
-        MapperFlush::new(page)
     }
 
     /// Maps a frame to a page using given flags
@@ -185,113 +191,121 @@ impl PageMap {
     pub unsafe fn map_to(
         &mut self, curr_addr: VirtAddr, page: Page, frame: PhysFrame, flags: Flags,
     ) -> MapperFlush<pg::Size2MiB> {
-        let i4 = page.p4_index();
-        let i3 = page.p3_index();
-        let i2 = page.p2_index();
+        unsafe {
+            let i4 = page.p4_index();
+            let i3 = page.p3_index();
+            let i2 = page.p2_index();
 
-        // Tables under P4 need a translation when walking
-        let offset: isize = (curr_addr.as_u64() as isize) - (self.p4_addr().as_u64() as isize);
+            // Tables under P4 need a translation when walking
+            let offset: isize = (curr_addr.as_u64() as isize) - (self.p4_addr().as_u64() as isize);
 
-        // Resolve the P2 table, filling in possibly missing higher-level tables,
-        // and then map the actual address
+            // Resolve the P2 table, filling in possibly missing higher-level tables,
+            // and then map the actual address
 
-        let p4: &mut PageTable = &mut *curr_addr.as_mut_ptr();
+            let p4: &mut PageTable = &mut *curr_addr.as_mut_ptr();
 
-        let p3: &mut PageTable = if p4[i4].is_unused() {
-            // P3 table missing
-            let addr = frame_addr!(self.phys_addr, self.table_count);
-            assert!(self.table_count < MAX_PAGE_TABLES, "page table area exhausted");
-            self.table_count += 1;
-            p4[i4].set_addr(addr, pt_flags!(3));
-            let table: &mut PageTable =
-                unsafe { &mut *((addr.as_u64() as isize + offset) as *mut PageTable) };
-            table.zero();
-            table
-        } else {
-            &mut *((p4[i4].addr().as_u64() as isize + offset) as *mut PageTable)
-        };
+            let p3: &mut PageTable = if p4[i4].is_unused() {
+                // P3 table missing
+                let addr = frame_addr!(self.phys_addr, self.table_count);
+                assert!(self.table_count < MAX_PAGE_TABLES, "page table area exhausted");
+                self.table_count += 1;
+                p4[i4].set_addr(addr, pt_flags!(3));
+                let table: &mut PageTable =
+                    unsafe { &mut *((addr.as_u64() as isize + offset) as *mut PageTable) };
+                table.zero();
+                table
+            } else {
+                &mut *((p4[i4].addr().as_u64() as isize + offset) as *mut PageTable)
+            };
 
-        let p2: &mut PageTable = if p3[i3].is_unused() {
-            // P2 table missing
-            let addr = frame_addr!(self.phys_addr, self.table_count);
-            assert!(self.table_count < MAX_PAGE_TABLES, "page table area exhausted");
-            self.table_count += 1;
-            p3[i3].set_addr(addr, pt_flags!(3));
-            let table: &mut PageTable =
-                unsafe { &mut *((addr.as_u64() as isize + offset) as *mut PageTable) };
-            table.zero();
-            table
-        } else {
-            &mut *((p3[i3].addr().as_u64() as isize + offset) as *mut PageTable)
-        };
+            let p2: &mut PageTable = if p3[i3].is_unused() {
+                // P2 table missing
+                let addr = frame_addr!(self.phys_addr, self.table_count);
+                assert!(self.table_count < MAX_PAGE_TABLES, "page table area exhausted");
+                self.table_count += 1;
+                p3[i3].set_addr(addr, pt_flags!(3));
+                let table: &mut PageTable =
+                    unsafe { &mut *((addr.as_u64() as isize + offset) as *mut PageTable) };
+                table.zero();
+                table
+            } else {
+                &mut *((p3[i3].addr().as_u64() as isize + offset) as *mut PageTable)
+            };
 
-        // Map the address
-        p2[i2].set_addr(frame.start_address(), flags | Flags::HUGE_PAGE);
+            // Map the address
+            p2[i2].set_addr(frame.start_address(), flags | Flags::HUGE_PAGE);
 
-        // log::trace!(
-        //     "mapped {:?} to {:?} with {:?}",
-        //     frame,
-        //     page,
-        //     flags | Flags::HUGE_PAGE
-        // );
+            // log::trace!(
+            //     "mapped {:?} to {:?} with {:?}",
+            //     frame,
+            //     page,
+            //     flags | Flags::HUGE_PAGE
+            // );
 
-        MapperFlush::new(page)
+            MapperFlush::new(page)
+        }
     }
 
     pub unsafe fn identity_map(
         &mut self, curr_addr: VirtAddr, frame: PhysFrame, flags: Flags,
     ) -> MapperFlush<pg::Size2MiB> {
-        let page = Page::from_start_address(VirtAddr::new_unsafe(frame.start_address().as_u64()))
-            .expect("Invalid physical address: no corresponding virtual address");
-        self.map_to(curr_addr, page, frame, flags)
+        unsafe {
+            let page = Page::from_start_address(VirtAddr::new_unsafe(frame.start_address().as_u64()))
+                .expect("Invalid physical address: no corresponding virtual address");
+            self.map_to(curr_addr, page, frame, flags)
+        }
     }
 
     /// Map other page table into this address space
     pub unsafe fn map_table(
         &mut self, curr_addr: VirtAddr, page: Page, other: &Self, writable: bool,
     ) -> MapperFlush<pg::Size2MiB> {
-        let mut flags = Flags::PRESENT | Flags::NO_EXECUTE;
-        if writable {
-            flags |= Flags::WRITABLE;
-        }
+        unsafe {
+            let mut flags = Flags::PRESENT | Flags::NO_EXECUTE;
+            if writable {
+                flags |= Flags::WRITABLE;
+            }
 
-        self.map_to(
-            curr_addr,
-            page,
-            PhysFrame::from_start_address(other.p4_addr()).unwrap(),
-            flags,
-        )
+            self.map_to(
+                curr_addr,
+                page,
+                PhysFrame::from_start_address(other.p4_addr()).unwrap(),
+                flags,
+            )
+        }
     }
 
     /// Maps elf executable based om program headers
     /// This function does not flush the TLB
     /// NOTE: This is only suitable for mapping the kernel itself
     pub unsafe fn identity_map_elf(&mut self, curr_addr: VirtAddr, elf_metadata: ELFData) {
-        for ph in elf_metadata.ph_table.iter().filter_map(|x| *x) {
-            if ph.loadable() {
-                let start = PhysAddr::new(ph.virtual_address);
-                let size = ph.size_in_memory;
-                let mut flags = Flags::PRESENT;
+        unsafe {
+            for ph in elf_metadata.ph_table.iter().filter_map(|x| *x) {
+                if ph.loadable() {
+                    let start = PhysAddr::new(ph.virtual_address);
+                    let size = ph.size_in_memory;
+                    let mut flags = Flags::PRESENT;
 
-                assert!(start.as_u64() % Page::SIZE == 0);
-                assert!(size > 0);
+                    assert!(start.as_u64() % Page::SIZE == 0);
+                    assert!(size > 0);
 
-                if !ph.has_flag(ELFPermissionFlags::EXECUTABLE) {
-                    flags |= Flags::NO_EXECUTE;
-                }
-                if !ph.has_flag(ELFPermissionFlags::READABLE) {
-                    panic!("Non-readable pages are not supported (yet)");
-                }
-                if ph.has_flag(ELFPermissionFlags::WRITABLE) {
-                    flags |= Flags::WRITABLE;
-                }
+                    if !ph.has_flag(ELFPermissionFlags::EXECUTABLE) {
+                        flags |= Flags::NO_EXECUTE;
+                    }
+                    if !ph.has_flag(ELFPermissionFlags::READABLE) {
+                        panic!("Non-readable pages are not supported (yet)");
+                    }
+                    if ph.has_flag(ELFPermissionFlags::WRITABLE) {
+                        flags |= Flags::WRITABLE;
+                    }
 
-                // log::debug!("{:#x} :+ {:#x} [{:?}]", start, size, flags);
+                    // log::debug!("{:#x} :+ {:#x} [{:?}]", start, size, flags);
 
-                let start_frame = PhysFrame::containing_address(start);
-                let end_frame = PhysFrame::containing_address(start + (size - 1));
-                for frame in PhysFrame::range_inclusive(start_frame, end_frame) {
-                    self.identity_map(curr_addr, frame, flags).ignore();
+                    let start_frame = PhysFrame::containing_address(start);
+                    let end_frame = PhysFrame::containing_address(start + (size - 1));
+                    for frame in PhysFrame::range_inclusive(start_frame, end_frame) {
+                        self.identity_map(curr_addr, frame, flags).ignore();
+                    }
                 }
             }
         }

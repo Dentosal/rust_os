@@ -99,64 +99,68 @@ pub enum ELFParsingError {
 }
 
 pub unsafe fn parse_elf(data: &[u8]) -> Result<ELFData, ELFParsingError> {
-    let elf_header: ELFHeader =
-        ptr::read_unaligned(data[..mem::size_of::<ELFHeader>()].as_ptr().cast());
+    unsafe {
+        let elf_header: ELFHeader =
+            ptr::read_unaligned(data[..mem::size_of::<ELFHeader>()].as_ptr().cast());
 
-    if elf_header.magic != ELF_MAGIC {
-        Err(ELFParsingError::NotElf)
-    } else if elf_header.bitness != ELF_BITNESS_64 {
-        Err(ELFParsingError::Not64Bit)
-    } else if elf_header.ph_table_entry_size != ELF_PH_TABLE_ENTRY_SIZE {
-        Err(ELFParsingError::InvalidELF)
-    } else if elf_header.endianness != ELF_LITTLE_ENDIAN {
-        Err(ELFParsingError::WrongEndianness)
-    } else if elf_header.elf_version != CURRENT_ELF_VERSION
-        || elf_header.elf_version_2 != CURRENT_ELF_VERSION as u32
-    {
-        Err(ELFParsingError::WrongVersion)
-    } else if elf_header.instrucion_set != ELF_ARCH_X86_64 {
-        Err(ELFParsingError::WrongInstrcutionSet)
-    } else {
-        let mut elf_data = ELFData {
-            header: elf_header,
-            ph_table: [None; MAX_PH_ENTRY_COUNT],
-        };
+        if elf_header.magic != ELF_MAGIC {
+            Err(ELFParsingError::NotElf)
+        } else if elf_header.bitness != ELF_BITNESS_64 {
+            Err(ELFParsingError::Not64Bit)
+        } else if elf_header.ph_table_entry_size != ELF_PH_TABLE_ENTRY_SIZE {
+            Err(ELFParsingError::InvalidELF)
+        } else if elf_header.endianness != ELF_LITTLE_ENDIAN {
+            Err(ELFParsingError::WrongEndianness)
+        } else if elf_header.elf_version != CURRENT_ELF_VERSION
+            || elf_header.elf_version_2 != CURRENT_ELF_VERSION as u32
+        {
+            Err(ELFParsingError::WrongVersion)
+        } else if elf_header.instrucion_set != ELF_ARCH_X86_64 {
+            Err(ELFParsingError::WrongInstrcutionSet)
+        } else {
+            let mut elf_data = ELFData {
+                header: elf_header,
+                ph_table: [None; MAX_PH_ENTRY_COUNT],
+            };
 
-        // get program headers
-        let mut ph_table = 0;
-        for index in 0..elf_data.header.ph_table_entry_count {
-            let offset = (elf_data.header.ph_table_position as usize)
-                + (elf_data.header.ph_table_entry_size as usize) * (index as usize);
+            // get program headers
+            let mut ph_table = 0;
+            for index in 0..elf_data.header.ph_table_entry_count {
+                let offset = (elf_data.header.ph_table_position as usize)
+                    + (elf_data.header.ph_table_entry_size as usize) * (index as usize);
 
-            let ph: ELFProgramHeader = ptr::read_unaligned(
-                data[offset..offset + mem::size_of::<ELFProgramHeader>()]
-                    .as_ptr()
-                    .cast(),
-            );
+                let ph: ELFProgramHeader = ptr::read_unaligned(
+                    data[offset..offset + mem::size_of::<ELFProgramHeader>()]
+                        .as_ptr()
+                        .cast(),
+                );
 
-            match ph.header_type as usize {
-                1 => {
-                    // load, (needed)
-                    elf_data.ph_table[ph_table] = Some(ph);
-                    ph_table += 1;
-                },
-                0x60000000 => {}, // OS Specific 0, decompression tables, (but unused here)
-                _ => {},          // unknown, not supported
+                match ph.header_type as usize {
+                    1 => {
+                        // load, (needed)
+                        elf_data.ph_table[ph_table] = Some(ph);
+                        ph_table += 1;
+                    },
+                    0x60000000 => {}, // OS Specific 0, decompression tables, (but unused here)
+                    _ => {},          // unknown, not supported
+                }
             }
-        }
 
-        Ok(elf_data)
+            Ok(elf_data)
+        }
     }
 }
 
 pub unsafe fn parse_kernel_elf() -> ELFData {
-    let slice = core::slice::from_raw_parts(
-        KERNEL_ELF_IMAGE_POSITION as *const u8,
-        0x1_0000_0000, // Just some high-enough number
-    );
+    unsafe {
+        let slice = core::slice::from_raw_parts(
+            KERNEL_ELF_IMAGE_POSITION as *const u8,
+            0x1_0000_0000, // Just some high-enough number
+        );
 
-    match parse_elf(slice) {
-        Ok(header) => header,
-        Err(error) => panic!("Could not receive kernel image data: {:?}", error),
+        match parse_elf(slice) {
+            Ok(header) => header,
+            Err(error) => panic!("Could not receive kernel image data: {:?}", error),
+        }
     }
 }

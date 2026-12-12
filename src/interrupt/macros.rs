@@ -4,9 +4,11 @@ use x86_64::PrivilegeLevel;
 macro_rules! irq_handler {
     ($name:ident, $ist:expr $(, $arg:literal)?) => {{
         unsafe extern "x86-interrupt" fn wrapper(_: InterruptStackFrame) {
-            ($name)($($arg)?);
+            unsafe {
+                ($name)($($arg)?);
+            }
         }
-        idt::Descriptor::new(true, wrapper as u64, PrivilegeLevel::Ring0, $ist)
+        idt::Descriptor::new(true, wrapper as *const () as u64, PrivilegeLevel::Ring0, $ist)
     }};
 }
 
@@ -77,16 +79,18 @@ macro_rules! irq_handler_switch {
                 cav = const COMMON_ADDRESS_VIRT
             );
         }
-        idt::Descriptor::new(true, wrapper as u64, PrivilegeLevel::Ring0, $ist)
+        idt::Descriptor::new(true, wrapper as *const () as u64, PrivilegeLevel::Ring0, $ist)
     }};
 }
 
 macro_rules! exception_handler {
     ($name:ident, $pl:expr, $ist:expr) => {{
         unsafe extern "x86-interrupt" fn wrapper(sf: InterruptStackFrame) {
-            ($name)(sf);
+            unsafe {
+                ($name)(sf);
+            }
         }
-        idt::Descriptor::new(true, wrapper as u64, $pl, $ist)
+        idt::Descriptor::new(true, wrapper as *const () as u64, $pl, $ist)
     }};
     ($name:ident) => {{ exception_handler!($name, PrivilegeLevel::Ring0, None) }};
 }
@@ -94,9 +98,11 @@ macro_rules! exception_handler {
 macro_rules! exception_handler_with_error_code {
     ($name:ident, $pl:expr, $ist:expr) => {{
         unsafe extern "x86-interrupt" fn wrapper(sf: InterruptStackFrame, ec: u64) {
-            ($name)(sf, ec);
+            unsafe {
+                ($name)(sf, ec);
+            }
         }
-        idt::Descriptor::new(true, wrapper as u64, $pl, $ist)
+        idt::Descriptor::new(true, wrapper as *const () as u64, $pl, $ist)
     }};
     ($name:ident) => {{ exception_handler_with_error_code!($name, PrivilegeLevel::Ring0, None) }};
 }
@@ -110,7 +116,7 @@ macro_rules! simple_exception_handler {
                 stack_frame
             );
         }
-        idt::Descriptor::new(true, wrapper as u64, PrivilegeLevel::Ring0, $ist)
+        idt::Descriptor::new(true, wrapper as *const () as u64, PrivilegeLevel::Ring0, $ist)
     }};
 }
 
@@ -120,6 +126,6 @@ macro_rules! last_resort_exception_handler {
             asm!("jmp panic", options(noreturn));
             ::core::hint::unreachable_unchecked();
         }
-        idt::Descriptor::new(true, wrapper as u64, PrivilegeLevel::Ring0, None)
+        idt::Descriptor::new(true, wrapper as *const () as u64, PrivilegeLevel::Ring0, None)
     }};
 }

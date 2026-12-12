@@ -317,7 +317,7 @@ impl Manager {
 
     /// Reply to a delivery to a different topic.
     /// The other party must be blocked by deliver for this to be used.
-    pub fn deliver_reply(&mut self, pid: ProcessId, topic: Topic, data: &[u8]) -> IpcResult<()> {
+    pub fn deliver_reply(&mut self, _pid: ProcessId, topic: Topic, data: &[u8]) -> IpcResult<()> {
         let all = self.subscriptions.find_all(&topic, true);
         let count = all.len();
         if all.len() == 0 {
@@ -366,8 +366,6 @@ impl Manager {
             count == 1,
             "Multiple targets selected for reliable delivery"
         );
-        let ack_id = self.next_acknowledge_id;
-        self.next_acknowledge_id = self.next_acknowledge_id.next();
         let sub = all.into_iter().next().unwrap();
         let mailbox = self
             .mailboxes
@@ -463,7 +461,7 @@ impl Manager {
     /// Update when a process completes.
     /// Unsubscribes from all events, cleans mailboxes, and send wakeup signals if required
     pub fn on_process_over(
-        &mut self, sched: &mut Scheduler, pid: ProcessId, status: ProcessResult,
+        &mut self, sched: &mut Scheduler, pid: ProcessId, _status: ProcessResult,
     ) {
         // Unsubscribes from all events
         if let Some(subs) = self.process_subscriptions.remove(&pid) {
@@ -476,7 +474,7 @@ impl Manager {
 
         // Is this process is connected to any pipes, disconnect them
         // TODO: optimize by caching these when created?
-        for (sub_id, mailbox) in self.mailboxes.iter_mut() {
+        for mailbox in self.mailboxes.values_mut() {
             if let Some(mailbox) = mailbox {
                 if let PipeMode::ConnectedTo(target) = mailbox.pipe_mode {
                     if target == pid {

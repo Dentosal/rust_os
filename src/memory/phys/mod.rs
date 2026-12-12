@@ -52,9 +52,11 @@ impl Allocation {
     }
 
     pub unsafe fn from_mapped(start: *mut u8, layout: Layout) -> Self {
-        Self {
-            start: PhysAddr::new_unsafe(undo_offset_ptr(start) as u64),
-            layout,
+        unsafe {
+            Self {
+                start: PhysAddr::new_unsafe(undo_offset_ptr(start) as u64),
+                layout,
+            }
         }
     }
 

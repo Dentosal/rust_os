@@ -18,32 +18,34 @@ pub use self::tables::madt::ACPI_DATA;
 
 /// Addtional info: http://wiki.osdev.org/RSDP
 pub unsafe fn get_rsdp_addr() -> Option<PhysAddr> {
-    const RSDP_SIGNATURE: &[u8; 8] = b"RSD PTR ";
+    unsafe {
+        const RSDP_SIGNATURE: &[u8; 8] = b"RSD PTR ";
 
-    // TODO: Check hard-coded points before looping, at least: 0x000fa6a0 (bochs)
+        // TODO: Check hard-coded points before looping, at least: 0x000fa6a0 (bochs)
 
-    // Scan EBDA
-    // TODO: use actual value from BDA (must be saved just after boot) instead of 0x9fc00
-    let ebda_start = 0x9fc00; // HACK
-    let ebda_end = ebda_start + 0x10 * 0x64;
-    for p in (ebda_start..ebda_end).step_by(0x10) {
-        // Is this an ACPI structure (quick signature check)
-        if &*(p as *const [u8; 8]) == RSDP_SIGNATURE {
-            return Some(PhysAddr::new(p as u64));
+        // Scan EBDA
+        // TODO: use actual value from BDA (must be saved just after boot) instead of 0x9fc00
+        let ebda_start = 0x9fc00; // HACK
+        let ebda_end = ebda_start + 0x10 * 0x64;
+        for p in (ebda_start..ebda_end).step_by(0x10) {
+            // Is this an ACPI structure (quick signature check)
+            if &*(p as *const [u8; 8]) == RSDP_SIGNATURE {
+                return Some(PhysAddr::new(p as u64));
+            }
         }
-    }
 
-    // Scan from 0x000E0000 to 0x000FFFFF
-    let area_start = 0xe0000;
-    let area_end = 0xfffff;
-    for p in (area_start..area_end).step_by(0x10) {
-        // Is this an ACPI structure (quick signature check)
-        if &*(p as *const [u8; 8]) == RSDP_SIGNATURE {
-            return Some(PhysAddr::new(p as u64));
+        // Scan from 0x000E0000 to 0x000FFFFF
+        let area_start = 0xe0000;
+        let area_end = 0xfffff;
+        for p in (area_start..area_end).step_by(0x10) {
+            // Is this an ACPI structure (quick signature check)
+            if &*(p as *const [u8; 8]) == RSDP_SIGNATURE {
+                return Some(PhysAddr::new(p as u64));
+            }
         }
-    }
 
-    None
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -53,15 +55,17 @@ impl AcpiHandler for Handler {
     unsafe fn map_physical_region<T>(
         &self, physical_address: usize, size: usize,
     ) -> PhysicalMapping<Self, T> {
-        let addr = PhysAddr::new(physical_address as u64);
-        let virt = phys_to_virt(addr);
-        PhysicalMapping::new(
-            addr.as_u64() as usize,
-            core::ptr::NonNull::new_unchecked(virt.as_mut_ptr()),
-            size,
-            size,
-            *self,
-        )
+        unsafe {
+            let addr = PhysAddr::new(physical_address as u64);
+            let virt = phys_to_virt(addr);
+            PhysicalMapping::new(
+                addr.as_u64() as usize,
+                core::ptr::NonNull::new_unchecked(virt.as_mut_ptr()),
+                size,
+                size,
+                *self,
+            )
+        }
     }
 
     fn unmap_physical_region<T>(_region: &PhysicalMapping<Self, T>) {}
@@ -155,33 +159,37 @@ pub const CONFIG_ADDR: usize = 0xCF8;
 pub const CONFIG_DATA: usize = 0xCFC;
 
 unsafe fn pci_read_u32(bus: u8, slot: u8, func: u8, offset: u8) -> u32 {
-    assert!(offset % 4 == 0, "offset must be 4-byte aligned");
+    unsafe {
+        assert!(offset % 4 == 0, "offset must be 4-byte aligned");
 
-    let address: u32 = (((bus as u32) << 16)
-        | ((slot as u32) << 11)
-        | ((func as u32) << 8)
-        | (offset as u32)
-        | (0x80000000u32)) as u32;
+        let address: u32 = (((bus as u32) << 16)
+            | ((slot as u32) << 11)
+            | ((func as u32) << 8)
+            | (offset as u32)
+            | (0x80000000u32)) as u32;
 
-    /* write out the address */
-    asm!("out dx, eax", in("dx") CONFIG_ADDR, in("eax") address, options(nostack, nomem));
-    let inp: u32;
-    asm!("in eax, dx", in("dx") CONFIG_DATA, out("eax") inp, options(nostack, nomem));
-    inp
+        /* write out the address */
+        asm!("out dx, eax", in("dx") CONFIG_ADDR, in("eax") address, options(nostack, nomem));
+        let inp: u32;
+        asm!("in eax, dx", in("dx") CONFIG_DATA, out("eax") inp, options(nostack, nomem));
+        inp
+    }
 }
 
 unsafe fn pci_write_u32(bus: u8, slot: u8, func: u8, offset: u8, value: u32) {
-    assert!(offset % 4 == 0, "offset must be 4-byte aligned");
+    unsafe {
+        assert!(offset % 4 == 0, "offset must be 4-byte aligned");
 
-    let address: u32 = (((bus as u32) << 16)
-        | ((slot as u32) << 11)
-        | ((func as u32) << 8)
-        | (offset as u32)
-        | (0x80000000u32)) as u32;
+        let address: u32 = (((bus as u32) << 16)
+            | ((slot as u32) << 11)
+            | ((func as u32) << 8)
+            | (offset as u32)
+            | (0x80000000u32)) as u32;
 
-    /* write out the address */
-    asm!("out dx, eax", in("dx") CONFIG_ADDR, in("eax") address, options(nostack, nomem));
-    asm!("out dx, eax", in("dx") CONFIG_DATA, in("eax") value, options(nostack, nomem));
+        /* write out the address */
+        asm!("out dx, eax", in("dx") CONFIG_ADDR, in("eax") address, options(nostack, nomem));
+        asm!("out dx, eax", in("dx") CONFIG_DATA, in("eax") value, options(nostack, nomem));
+    }
 }
 
 const AML_HANDLER: AmlHandler = AmlHandler;

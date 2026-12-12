@@ -48,15 +48,17 @@ impl GdtBuilder {
     }
 
     pub unsafe fn load(self) {
-        use core::mem::size_of;
-        use x86_64::instructions::tables::{lgdt, DescriptorTablePointer};
+        unsafe {
+            use core::mem::size_of;
+            use x86_64::instructions::tables::{lgdt, DescriptorTablePointer};
 
-        let ptr = DescriptorTablePointer {
-            base: self.addr,
-            limit: (self.next_entry * size_of::<u64>() - 1) as u16,
-        };
+            let ptr = DescriptorTablePointer {
+                base: self.addr,
+                limit: (self.next_entry * size_of::<u64>() - 1) as u16,
+            };
 
-        lgdt(&ptr);
+            lgdt(&ptr);
+        }
     }
 }
 

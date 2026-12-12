@@ -63,31 +63,33 @@ impl fmt::Debug for ExceptionStackFrame {
 
 /// Write process descriptor tables (IDT, GDT) to given address
 pub unsafe fn write_process_dts(dst: VirtAddr, idt_table: VirtAddr) {
-    use x86_64::structures::gdt::DescriptorFlags as GDTF;
+    unsafe {
+        use x86_64::structures::gdt::DescriptorFlags as GDTF;
 
-    let idt_desc_size = mem::size_of::<idt::Descriptor>();
-    let idt_size_bytes = idt_desc_size * idt::ENTRY_COUNT;
-    let idt_table_entry_size: u64 = 5; // Keep in sync with process_common .table_start
+        let idt_desc_size = mem::size_of::<idt::Descriptor>();
+        let idt_size_bytes = idt_desc_size * idt::ENTRY_COUNT;
+        let idt_table_entry_size: u64 = 5; // Keep in sync with process_common .table_start
 
-    // Write IDT
-    for index in 0..idt::ENTRY_COUNT {
-        let table_offset = index as u64 * idt_table_entry_size; // Jump table offset
-        ptr::write(
-            (dst + (index * idt_desc_size) as u64).as_mut_ptr(),
-            idt::Descriptor::new(
-                true,
-                idt_table.as_u64() + table_offset,
-                PrivilegeLevel::Ring0,
-                None, // TODO: set kernel stack here?
-            ),
-        );
+        // Write IDT
+        for index in 0..idt::ENTRY_COUNT {
+            let table_offset = index as u64 * idt_table_entry_size; // Jump table offset
+            ptr::write(
+                (dst + (index * idt_desc_size) as u64).as_mut_ptr(),
+                idt::Descriptor::new(
+                    true,
+                    idt_table.as_u64() + table_offset,
+                    PrivilegeLevel::Ring0,
+                    None, // TODO: set kernel stack here?
+                ),
+            );
+        }
+
+        // Write GDT
+        let gdt_null_entry = GDTF::empty();
+        let gdt_kernel_code = GDTF::USER_SEGMENT | GDTF::PRESENT | GDTF::EXECUTABLE | GDTF::LONG_MODE;
+        ptr::write((dst + idt_size_bytes as u64).as_mut_ptr(), gdt_null_entry);
+        ptr::write((dst + (idt_size_bytes + 8) as u64).as_mut_ptr(), gdt_kernel_code);
     }
-
-    // Write GDT
-    let gdt_null_entry = GDTF::empty();
-    let gdt_kernel_code = GDTF::USER_SEGMENT | GDTF::PRESENT | GDTF::EXECUTABLE | GDTF::LONG_MODE;
-    ptr::write((dst + idt_size_bytes as u64).as_mut_ptr(), gdt_null_entry);
-    ptr::write((dst + (idt_size_bytes + 8) as u64).as_mut_ptr(), gdt_kernel_code);
 }
 
 /// Setup kernel-mode interrupt handling

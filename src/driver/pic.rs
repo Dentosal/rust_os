@@ -27,13 +27,17 @@ impl Pic {
 
     /// Read ISR: https://wiki.osdev.org/8259_PIC#ISR_and_IRR
     unsafe fn read_isr(&mut self) -> u8 {
-        self.command_port.write(PIC_CMD_READ_ISR);
-        self.command_port.read()
+        unsafe {
+            self.command_port.write(PIC_CMD_READ_ISR);
+            self.command_port.read()
+        }
     }
 
     /// Send end of interrupt signal to pic
     unsafe fn send_eoi(&mut self) {
-        self.command_port.write(PIC_CMD_EOI);
+        unsafe {
+            self.command_port.write(PIC_CMD_EOI);
+        }
     }
 }
 
@@ -44,68 +48,72 @@ pub struct ChainedPics {
 
 impl ChainedPics {
     pub const unsafe fn new(pic1_offset: u8, pic2_offset: u8) -> ChainedPics {
-        ChainedPics {
-            pics: [
-                Pic {
-                    offset: pic1_offset,
-                    command_port: UnsafePort::new(PIC1_COMMAND),
-                    data_port: UnsafePort::new(PIC1_DATA),
-                },
-                Pic {
-                    offset: pic2_offset,
-                    command_port: UnsafePort::new(PIC2_COMMAND),
-                    data_port: UnsafePort::new(PIC2_DATA),
-                },
-            ],
-            enabled: false,
+        unsafe {
+            ChainedPics {
+                pics: [
+                    Pic {
+                        offset: pic1_offset,
+                        command_port: UnsafePort::new(PIC1_COMMAND),
+                        data_port: UnsafePort::new(PIC1_DATA),
+                    },
+                    Pic {
+                        offset: pic2_offset,
+                        command_port: UnsafePort::new(PIC2_COMMAND),
+                        data_port: UnsafePort::new(PIC2_DATA),
+                    },
+                ],
+                enabled: false,
+            }
         }
     }
     /// Init - remap irqs
     /// http://wiki.osdev.org/PIC#Initialisation
     /// https://pdos.csail.mit.edu/6.828/2005/readings/hardware/8259A.pdf
     pub unsafe fn init(&mut self) {
-        // Create local IO wait function
-        let mut io_wait_port: Port<u8> = Port::new(0x80);
-        let mut io_wait = || io_wait_port.write(0);
+        unsafe {
+            // Create local IO wait function
+            let mut io_wait_port: Port<u8> = Port::new(0x80);
+            let mut io_wait = || io_wait_port.write(0);
 
-        // Initialization sequence
-        for pic in &mut self.pics {
-            pic.command_port.write(PIC_CMD_INIT);
+            // Initialization sequence
+            for pic in &mut self.pics {
+                pic.command_port.write(PIC_CMD_INIT);
+                io_wait();
+            }
+
+            // Set interrupt offset
+            for pic in &mut self.pics {
+                pic.data_port.write(pic.offset);
+                io_wait();
+            }
+
+            // Introduce PICs to each other
+            self.pics[0].data_port.write(4);
             io_wait();
-        }
-
-        // Set interrupt offset
-        for pic in &mut self.pics {
-            pic.data_port.write(pic.offset);
+            self.pics[1].data_port.write(2);
             io_wait();
+
+            // Use 8086/88 (MCS-80/85) mode (http://forum.osdev.org/viewtopic.php?f=1&t=12960&start=0)
+            self.pics[0].data_port.write(1);
+            io_wait();
+            self.pics[1].data_port.write(1);
+            io_wait();
+
+            // Modify masks
+            // http://wiki.osdev.org/IRQ#Standard_ISA_IRQs
+            // http://wiki.osdev.org/8259_PIC#Masking
+            // PIC1: PIT, Keyboard, Cascade
+            // PIC2: Free IRQs (9,10,11), Primary ATA
+            // Disable everything else
+            let mask1 = 0b11111000;
+            let mask2 = 0b10110001;
+
+            // Restore / Set masks
+            self.pics[0].data_port.write(mask1);
+            self.pics[1].data_port.write(mask2);
+
+            self.enabled = true;
         }
-
-        // Introduce PICs to each other
-        self.pics[0].data_port.write(4);
-        io_wait();
-        self.pics[1].data_port.write(2);
-        io_wait();
-
-        // Use 8086/88 (MCS-80/85) mode (http://forum.osdev.org/viewtopic.php?f=1&t=12960&start=0)
-        self.pics[0].data_port.write(1);
-        io_wait();
-        self.pics[1].data_port.write(1);
-        io_wait();
-
-        // Modify masks
-        // http://wiki.osdev.org/IRQ#Standard_ISA_IRQs
-        // http://wiki.osdev.org/8259_PIC#Masking
-        // PIC1: PIT, Keyboard, Cascade
-        // PIC2: Free IRQs (9,10,11), Primary ATA
-        // Disable everything else
-        let mask1 = 0b11111000;
-        let mask2 = 0b10110001;
-
-        // Restore / Set masks
-        self.pics[0].data_port.write(mask1);
-        self.pics[1].data_port.write(mask2);
-
-        self.enabled = true;
     }
 
     /// Disable PICs by masking all interrupts.
@@ -127,26 +135,32 @@ impl ChainedPics {
 
     /// Read ISR values from pics as a u16 bitmap
     pub unsafe fn read_isr(&mut self) -> u16 {
-        let isr0 = self.pics[0].read_isr() as u16;
-        let isr1 = self.pics[1].read_isr() as u16;
-        (isr1 << 8) | isr0
+        unsafe {
+            let isr0 = self.pics[0].read_isr() as u16;
+            let isr1 = self.pics[1].read_isr() as u16;
+            (isr1 << 8) | isr0
+        }
     }
 
     /// Send end of interrupt notification
     pub unsafe fn notify_eoi(&mut self, interrupt_id: u8) {
-        if self.handles_interrupt(interrupt_id) {
-            // chain
-            if self.pics[1].handles_interrupt(interrupt_id) {
-                self.pics[1].send_eoi();
+        unsafe {
+            if self.handles_interrupt(interrupt_id) {
+                // chain
+                if self.pics[1].handles_interrupt(interrupt_id) {
+                    self.pics[1].send_eoi();
+                }
+                self.pics[0].send_eoi();
             }
-            self.pics[0].send_eoi();
         }
     }
 
     /// Send end of interrupt notification to primary PIC only
     /// Used for spurious interrupt handling
     pub unsafe fn notify_eoi_primary(&mut self) {
-        self.pics[0].send_eoi();
+        unsafe {
+            self.pics[0].send_eoi();
+        }
     }
 }
 

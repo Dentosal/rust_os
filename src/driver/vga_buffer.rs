@@ -131,7 +131,7 @@ impl Cursor {
         assert!(col < SCREEN_WIDTH);
 
         self.row_col
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |mut value| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |mut value| {
                 Some((value & 0xffff_ffff_0000_0000) | (col as u64))
             })
             .unwrap();
@@ -149,7 +149,7 @@ impl Cursor {
     where F: FnMut(usize, usize) -> (usize, usize) {
         let value = self
             .row_col
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |mut value| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |mut value| {
                 let (row, col) = ((value >> 32) as usize, (value & 0xffff_ffff) as usize);
                 let (new_row, new_col) = f(row, col);
                 assert!(new_row < SCREEN_HEIGHT);

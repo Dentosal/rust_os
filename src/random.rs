@@ -21,50 +21,54 @@ fn read_best_hw_random() -> Option<u64> {
 
 /// Safety: Caller must ensure that rdseed instruction is available
 unsafe fn rdseed() -> u64 {
-    let retries: u64 = 10;
-    let retries_left: u64;
-    let rax: u64;
-    asm!(r#"
-        2:
-            rdseed rax
-            jc 3f
-            loop 2b
-        3:
-        "#,
-        inlateout("ecx") retries => retries_left,
-        lateout("rax") rax,
-        options(nomem, nostack)
-    );
+    unsafe {
+        let retries: u64 = 10;
+        let retries_left: u64;
+        let rax: u64;
+        asm!(r#"
+            2:
+                rdseed rax
+                jc 3f
+                loop 2b
+            3:
+            "#,
+            inlateout("ecx") retries => retries_left,
+            lateout("rax") rax,
+            options(nomem, nostack)
+        );
 
-    if retries_left == 0 {
-        panic!("rdseed failed");
+        if retries_left == 0 {
+            panic!("rdseed failed");
+        }
+
+        rax
     }
-
-    rax
 }
 
 /// Safety: Caller must ensure that rdseed instruction is available
 unsafe fn rdrand() -> u64 {
-    let retries: u64 = 10;
-    let retries_left: u64;
-    let rax: u64;
-    asm!(r#"
-        2:
-            rdrand rax
-            jc 3f
-            loop 2b
-        3:
-        "#,
-        inlateout("ecx") retries => retries_left,
-        lateout("rax") rax,
-        options(nomem, nostack)
-    );
+    unsafe {
+        let retries: u64 = 10;
+        let retries_left: u64;
+        let rax: u64;
+        asm!(r#"
+            2:
+                rdrand rax
+                jc 3f
+                loop 2b
+            3:
+            "#,
+            inlateout("ecx") retries => retries_left,
+            lateout("rax") rax,
+            options(nomem, nostack)
+        );
 
-    if retries_left == 0 {
-        panic!("rdseed failed");
+        if retries_left == 0 {
+            panic!("rdseed failed");
+        }
+
+        rax
     }
-
-    rax
 }
 
 fn push_seed(value: u64) {

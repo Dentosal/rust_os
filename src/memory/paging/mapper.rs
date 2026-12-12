@@ -200,6 +200,7 @@ impl PageMap {
         let p3: &mut PageTable = if p4[i4].is_unused() {
             // P3 table missing
             let addr = frame_addr!(self.phys_addr, self.table_count);
+            assert!(self.table_count < MAX_PAGE_TABLES, "page table area exhausted");
             self.table_count += 1;
             p4[i4].set_addr(addr, pt_flags!(3));
             let table: &mut PageTable =
@@ -213,6 +214,7 @@ impl PageMap {
         let p2: &mut PageTable = if p3[i3].is_unused() {
             // P2 table missing
             let addr = frame_addr!(self.phys_addr, self.table_count);
+            assert!(self.table_count < MAX_PAGE_TABLES, "page table area exhausted");
             self.table_count += 1;
             p3[i3].set_addr(addr, pt_flags!(3));
             let table: &mut PageTable =

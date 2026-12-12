@@ -43,20 +43,21 @@ fn main_inner() -> Result<(), tcp::Error> {
     let socket = tcp::Stream::connect("example.org:80")?;
     println!("Send request");
     socket.send(b"GET / HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n")?;
-    println!("Shutdown");
-    socket.shutdown()?;
     println!("Read response");
-    let mut fetched = String::new();
+    let mut fetched = Vec::new();
     let mut buffer = [0; 1024];
     loop {
         let n = socket.recv(&mut buffer)?;
-        fetched.push_str(core::str::from_utf8(&buffer[..n]).expect("Invalid utf-8"));
-        if n < buffer.len() {
+        fetched.extend(&buffer[..n]);
+        if n == 0 {
             break;
         }
     }
 
-    println!("reply {}", fetched);
+    println!("Shutdown");
+    socket.shutdown()?;
+
+    println!("reply {}", core::str::from_utf8(&fetched).expect("Invalid utf-8"));
     socket.close()?;
 
     Ok(())

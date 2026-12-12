@@ -19,11 +19,13 @@ flag_debug=0
 flag_self_test=0
 flag_build_only=0
 flag_run_only=0
+flag_run_headless=0
 
-while getopts 'abf:crguvbd' flag; do
+while getopts 'abf:crhguvbd' flag; do
   case "${flag}" in
     c) flag_build_only=1 ;;
     r) flag_run_only=1 ;;
+    h) flag_run_headless=1 ;;
     g) flag_vagrant=1 ;;
     u) flag_vagrant_up=1 ;;
     v) flag_vbox=1 ;;
@@ -107,6 +109,11 @@ else
     if [ $flag_debug -eq 1 ]
     then
         flags="$flags -d int,in_asm,guest_errors"
+    fi
+
+    if [ $flag_run_headless -eq 1 ]
+    then
+        flags="$flags -display none"
     fi
     $qemucmd $flags
 fi

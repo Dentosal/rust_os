@@ -156,7 +156,7 @@ impl Process {
                         PhysFrame::from_start_address_unchecked(phys_addr),
                         flags,
                     )
-                    .ignore();
+                    .flush();
             }
 
             let slice: &[u8] = core::slice::from_raw_parts((virtarea.start + offset).as_ptr(), len);
@@ -207,7 +207,7 @@ impl Process {
                         PhysFrame::from_start_address_unchecked(phys_addr),
                         flags,
                     )
-                    .ignore();
+                    .flush();
             }
 
             let slice: &mut [u8] =

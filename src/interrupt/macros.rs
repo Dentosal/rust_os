@@ -3,7 +3,7 @@ use x86_64::PrivilegeLevel;
 
 macro_rules! irq_handler {
     ($name:ident, $ist:expr $(, $arg:literal)?) => {{
-        unsafe extern "x86-interrupt" fn wrapper(_: &mut InterruptStackFrame) {
+        unsafe extern "x86-interrupt" fn wrapper(_: InterruptStackFrame) {
             ($name)($($arg)?);
         }
         idt::Descriptor::new(true, wrapper as u64, PrivilegeLevel::Ring0, $ist)
@@ -53,7 +53,7 @@ macro_rules! irq_handler_switch {
         use crate::memory::process_common_code::COMMON_ADDRESS_VIRT;
 
         #[unsafe(naked)]
-        unsafe extern "sysv64" fn wrapper(_: &mut InterruptStackFrame) {
+        unsafe extern "sysv64" fn wrapper(_: InterruptStackFrame) {
             ::core::arch::naked_asm!(concat!(
                     asm_save_scratch_registers!(), "
                     push rcx                // Save COMMON_ADDRESS_VIRT
@@ -83,7 +83,7 @@ macro_rules! irq_handler_switch {
 
 macro_rules! exception_handler {
     ($name:ident, $pl:expr, $ist:expr) => {{
-        unsafe extern "x86-interrupt" fn wrapper(sf: &mut InterruptStackFrame) {
+        unsafe extern "x86-interrupt" fn wrapper(sf: InterruptStackFrame) {
             ($name)(sf);
         }
         idt::Descriptor::new(true, wrapper as u64, $pl, $ist)
@@ -93,7 +93,7 @@ macro_rules! exception_handler {
 
 macro_rules! exception_handler_with_error_code {
     ($name:ident, $pl:expr, $ist:expr) => {{
-        unsafe extern "x86-interrupt" fn wrapper(sf: &mut InterruptStackFrame, ec: u64) {
+        unsafe extern "x86-interrupt" fn wrapper(sf: InterruptStackFrame, ec: u64) {
             ($name)(sf, ec);
         }
         idt::Descriptor::new(true, wrapper as u64, $pl, $ist)
@@ -103,7 +103,7 @@ macro_rules! exception_handler_with_error_code {
 
 macro_rules! simple_exception_handler {
     ($text:expr, $ist:expr) => {{
-        unsafe extern "x86-interrupt" fn wrapper(stack_frame: &mut InterruptStackFrame) {
+        unsafe extern "x86-interrupt" fn wrapper(stack_frame: InterruptStackFrame) {
             panic!(
                 concat!("Exception: ", $text, " (cpu {})\n{:?}"),
                 crate::smp::current_processor_id(),
@@ -116,7 +116,7 @@ macro_rules! simple_exception_handler {
 
 macro_rules! last_resort_exception_handler {
     () => {{
-        unsafe extern "x86-interrupt" fn wrapper(_stack_frame: &mut InterruptStackFrame) -> ! {
+        unsafe extern "x86-interrupt" fn wrapper(_stack_frame: InterruptStackFrame) -> ! {
             asm!("jmp panic", options(noreturn));
             ::core::hint::unreachable_unchecked();
         }

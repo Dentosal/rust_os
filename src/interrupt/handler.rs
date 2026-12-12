@@ -12,7 +12,7 @@ use crate::smp;
 use crate::syscall::RawSyscall;
 
 /// Breakpoint handler
-pub(super) unsafe fn exception_bp(stack_frame: &InterruptStackFrame) {
+pub(super) unsafe fn exception_bp(stack_frame: InterruptStackFrame) {
     rforce_unlock!();
     log::warn!(
         "Breakpoint at {:?} (cpu {})\n{:?}",
@@ -24,7 +24,7 @@ pub(super) unsafe fn exception_bp(stack_frame: &InterruptStackFrame) {
 }
 
 /// Invalid Opcode handler (instruction undefined)
-pub(super) unsafe fn exception_ud(stack_frame: &InterruptStackFrame) {
+pub(super) unsafe fn exception_ud(stack_frame: InterruptStackFrame) {
     panic!(
         "Exception: invalid opcode at {:?} (cpu {})\n{:?}",
         (*stack_frame).instruction_pointer,
@@ -35,30 +35,29 @@ pub(super) unsafe fn exception_ud(stack_frame: &InterruptStackFrame) {
 
 /// Double Fault handler
 #[allow(unused_variables)]
-pub(super) unsafe fn exception_df(stack_frame: &InterruptStackFrame, error_code: u64) {
+pub(super) unsafe fn exception_df(stack_frame: InterruptStackFrame, error_code: u64) {
     // error code is always zero
     panic_indicator!(0x4f664f64); // "df"
     rforce_unlock!();
-    log::error!("Exception: Double Fault\n{:?}", *stack_frame);
-    log::error!("exception stack frame at {:#p}", stack_frame);
+    log::error!("Exception: Double Fault\n{:?}", stack_frame);
     loop {}
 }
 
 /// General Protection Fault handler
-pub(super) unsafe fn exception_gpf(stack_frame: &InterruptStackFrame, error_code: u64) {
+pub(super) unsafe fn exception_gpf(stack_frame: InterruptStackFrame, error_code: u64) {
     log::trace!(
         "Exception: General Protection Fault with error code {:#x}\n{:#?}",
         error_code,
-        *stack_frame
+        stack_frame
     );
     panic!(
         "Exception: General Protection Fault with error code {:#x}\n{:#?}",
-        error_code, *stack_frame
+        error_code, stack_frame
     );
 }
 
 /// Page Fault handler
-pub(super) unsafe fn exception_pf(stack_frame: &InterruptStackFrame, error_code: u64) {
+pub(super) unsafe fn exception_pf(stack_frame: InterruptStackFrame, error_code: u64) {
     panic!(
         "Exception: Page Fault with error code {:?} ({:?}) at {:#x} (cpu {})\n{:#?}",
         error_code,
@@ -78,7 +77,7 @@ enum SegmentNotPresentTable {
 }
 
 /// Segment Not Present handler
-pub(super) unsafe fn exception_snp(stack_frame: &InterruptStackFrame, error_code: u64) {
+pub(super) unsafe fn exception_snp(stack_frame: InterruptStackFrame, error_code: u64) {
     panic!(
         "Exception: Segment Not Present with error code {:#x} (e={:b},t={:?},i={:#x}) (cpu {})\n{:?}",
         error_code,
@@ -237,7 +236,7 @@ pub(super) unsafe extern "sysv64" fn irq_dynamic(interrupt: u64) -> u128 {
 }
 
 /// Some other core paniced, stopping the system
-pub(super) unsafe fn ipi_panic(_: &InterruptStackFrame) {
+pub(super) unsafe fn ipi_panic(_: InterruptStackFrame) {
     crate::driver::ioapic::lapic::write_eoi();
     log::error!("Kernel panic IPI received, halting core");
     loop {

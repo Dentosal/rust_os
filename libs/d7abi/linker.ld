@@ -17,7 +17,7 @@ SECTIONS {
 
     . = ALIGN(0x200000);
     .rodata : {
-        KEEP(*(.rodata .rodata.*))
+        *(.rodata .rodata.*)
     }
 
     . = ALIGN(0x200000);

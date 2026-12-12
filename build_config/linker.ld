@@ -17,7 +17,7 @@ SECTIONS {
 
     . = ALIGN(0x200000);
     .rodata : {
-        KEEP(*(.rodata .rodata.*))
+        *(.rodata .rodata.*)
     }
 
     /* BSS contains stack, so in case of overflow (growing downwards) it

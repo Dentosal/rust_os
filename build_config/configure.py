@@ -60,6 +60,15 @@ CREATE_DIRS = [
 
 CCGEN_FILES = sort_paths(dir_files(ROOT_DIR / "build_config/constants/", ".toml", True))
 CCGEN_OPTFILE = ROOT_DIR / "build_config/constants/_options.toml"
+
+_boot_consts = {
+    c["name"]: c["value"]
+    for c in toml.load(ROOT_DIR / "build_config/constants/1_boot.toml")["constant"]
+}
+BOOTLOADER_SECTOR_COUNT = int(_boot_consts["BOOTLOADER_SECTOR_COUNT"], 0)
+# Stage0 (MBR) and stage1 take one sector each, the rest is for stage2
+STAGE2_MAX_SECTORS = BOOTLOADER_SECTOR_COUNT - 2
+STAGE2_MAX_BYTES = STAGE2_MAX_SECTORS * 512
 CCGEN_OUTDIR = ROOT_DIR / "build"
 
 TARGET = "d7os"
@@ -222,8 +231,8 @@ with open(OUTPUT_FILE, "w") as f:
                 + f" count={DISK_SIZE_BYTES // 0x10000} conv=notrunc",
                 f"dd if={files.BOOT0} of={files.DISK_IMG} conv=notrunc bs=512 seek=0 count=1",
                 f"dd if={files.BOOT1} of={files.DISK_IMG} conv=notrunc bs=512 seek=1 count=1",
-                f"dd if={files.BOOT2} of={files.DISK_IMG} conv=notrunc bs=512 seek=2 count=4",
-                f"dd if={files.KERNEL_STRIPPED} of={files.DISK_IMG} conv=notrunc bs=512 seek=6",
+                f"dd if={files.BOOT2} of={files.DISK_IMG} conv=notrunc bs=512 seek=2 count={STAGE2_MAX_SECTORS}",
+                f"dd if={files.KERNEL_STRIPPED} of={files.DISK_IMG} conv=notrunc bs=512 seek={BOOTLOADER_SECTOR_COUNT}",
                 " ".join(
                     [
                         str(ROOT_DIR / "libs/d7initrd/target/debug/mkimg"),
@@ -307,16 +316,25 @@ with open(OUTPUT_FILE, "w") as f:
     w.command(
         Rule(
             name="elf2bin_bootstage2",
-            command=" ".join(
-                map(
-                    str,
-                    [
-                        ROOT_DIR / "libs/elf2bin/target/debug/elf2bin",
-                        ROOT_DIR / "build/boot/stage2.elf",
-                        ROOT_DIR / "build/boot/stage2.bin",
-                    ],
-                )
-            ),
+            command=[
+                " ".join(
+                    map(
+                        str,
+                        [
+                            ROOT_DIR / "libs/elf2bin/target/debug/elf2bin",
+                            ROOT_DIR / "build/boot/stage2.elf",
+                            ROOT_DIR / "build/boot/stage2.bin",
+                        ],
+                    )
+                ),
+                # Fail if stage2 doesn't fit in the sectors stage0 loads,
+                # as dd would silently truncate it when creating the disk image
+                'python3 -c "import os,sys;'
+                + f" p='{ROOT_DIR / 'build/boot/stage2.bin'}';"
+                + " s=os.path.getsize(p);"
+                + f" s<={STAGE2_MAX_BYTES} or (sys.exit("
+                + f"f'stage2.bin is {{s}} bytes, max {STAGE2_MAX_BYTES} ({STAGE2_MAX_SECTORS} sectors)'))\"",
+            ],
             outputs=[ROOT_DIR / "build/boot/stage2.bin"],
         ).extend_to_command(
             inputs=[

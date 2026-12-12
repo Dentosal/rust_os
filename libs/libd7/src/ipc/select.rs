@@ -22,7 +22,7 @@ macro_rules! select_inner {
                         i += 1;
                     )*
                     $(
-                        if index <= i + $any.len() {
+                        if index < i + $any.len() {
                             let $var = index - i;
                             break 'select $abody;
                         }

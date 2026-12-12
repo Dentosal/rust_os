@@ -20,7 +20,7 @@ const PORT_COMMAND: u16 = 0x1F7;
 const PORT_DEV_CTRL: u16 = 0x3F6;
 
 fn sleep_ms(ms: u64) {
-    sched_sleep_ns(ms * 1_000_00).unwrap()
+    sched_sleep_ns(ms * 1_000_000).unwrap()
 }
 
 #[derive(Debug, Clone)]
@@ -204,7 +204,7 @@ impl AtaPio {
         // Send bits 24-27 of LBA, drive number and LBA mode
         let mut port = UnsafePort::<u8>::new(PORT_DRIVESELECT);
         let mut bits24_27: u8 = (lba >> 24) as u8;
-        assert!(bits24_27 < 8);
+        assert!(bits24_27 < 16);
         bits24_27 |= 0b11100000; // LBA mode
         bits24_27 |= (drive as u8) << 4; // drive number
         port.write(bits24_27);

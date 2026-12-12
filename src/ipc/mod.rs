@@ -318,6 +318,7 @@ impl Manager {
     /// Reply to a delivery to a different topic.
     /// The other party must be blocked by deliver for this to be used.
     pub fn deliver_reply(&mut self, _pid: ProcessId, topic: Topic, data: &[u8]) -> IpcResult<()> {
+        // TODO: Check the PID. Currently can reply to any topic.
         let all = self.subscriptions.find_all(&topic, true);
         let count = all.len();
         if all.len() == 0 {
@@ -440,6 +441,7 @@ impl Manager {
     pub fn acknowledge(
         &mut self, _subscription: SubscriptionId, ack_id: AcknowledgeId, positive: bool,
     ) -> IpcResult<()> {
+        // TODO: Check the subscription. Currently can ack anything.
         let (event, pid) = self
             .waiting_for_delivery
             .remove(&ack_id)

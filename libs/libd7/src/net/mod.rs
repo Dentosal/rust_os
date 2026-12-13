@@ -90,15 +90,16 @@ impl ToSocketAddrs for (&str, u16) {
             // Resolve address
             // TODO: ipv6 support
             let r: Result<Vec<dns::QueryResult>, dns::NxDomain> =
-                match ipc::request("netd/dns/resolve", (host, dns::QueryType::A)) {
-                    Ok(ok) => ok,
-                    Err(syscall_error) => match syscall_error {
-                        d7abi::SyscallErrorCode::ipc_delivery_target_nack => {
-                            return Err(NetworkError::NameResolution);
-                        },
-                        other => panic!("Syscall error {:?}", other),
-                    },
-                };
+                todo!();
+                // match ipc::request("netd/dns/resolve", (host, dns::QueryType::A)) {
+                //     Ok(ok) => ok,
+                //     Err(syscall_error) => match syscall_error {
+                //         d7abi::SyscallErrorCode::ipc_delivery_target_nack => {
+                //             return Err(NetworkError::NameResolution);
+                //         },
+                //         other => panic!("Syscall error {:?}", other),
+                //     },
+                // };
 
             #[nested]
             match r {

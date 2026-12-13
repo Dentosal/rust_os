@@ -3,6 +3,7 @@ use alloc::string::String;
 use core::arch::asm;
 
 bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy)]
     pub struct FlagsECX: u32 {
         const SSE3         = 1 << 0;
         const PCLMUL       = 1 << 1;
@@ -32,9 +33,8 @@ bitflags::bitflags! {
         const OSXSAVE      = 1 << 27;
         const AVX          = 1 << 28;
     }
-}
 
-bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy)]
     pub struct FlagsEDX: u32 {
         const FPU          = 1 << 0;
         const VME          = 1 << 1;

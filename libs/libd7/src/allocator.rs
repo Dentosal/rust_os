@@ -93,7 +93,8 @@ unsafe impl<'a> Allocator for Locked<BlockAllocator> {
                     alloc_size as usize,
                     MemoryProtectionFlags::READ | MemoryProtectionFlags::WRITE,
                 )
-                .map_err(|_| AllocError)?
+                .map_err(|_| AllocError)?;
+                // The heap is never freed, so the capability isn't needed
             }
             ba.waterline += alloc_size;
             ba.capacity_bytes += alloc_size;

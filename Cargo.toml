@@ -27,7 +27,7 @@ self-test = [] # Run automatic tests and shutdown
 
 [dependencies]
 spin = "0.9"
-bitflags = "1.3"
+bitflags = "2"
 bit_field = "0.10.0"
 volatile = "0.2.6"
 static_assertions = "1.1"
@@ -53,13 +53,6 @@ features = ["alloc", "derive"]
 version = "0.10"
 default-features = false
 features = ["force-soft"]
-
-[dependencies.ed25519-dalek]
-# Open PR https://github.com/dalek-cryptography/ed25519-dalek/pull/189
-git = "https://github.com/Dentosal/ed25519-dalek"
-branch = "update-deps"
-default-features = false
-features = ["u64_backend", "rand", "sha2-force-soft"]
 
 [dependencies.rand_core]
 version = "0.6"

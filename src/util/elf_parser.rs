@@ -29,6 +29,7 @@ impl ELFData {
 }
 
 bitflags! {
+    #[derive(Debug, Clone, Copy)]
     #[repr(transparent)]
     pub struct ELFPermissionFlags: u32 {
         const EXECUTABLE    = 1 << 0;

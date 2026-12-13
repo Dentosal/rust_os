@@ -40,6 +40,7 @@ impl<T> EventQueue<T> {
         self.queue.pop_front()
     }
 
+    /// Either gets an entry, or gets and event until which to block
     pub fn pop_or_event(&mut self) -> Result<T, ExplicitEventId> {
         self.queue.pop_front().ok_or_else(|| self.get_event())
     }

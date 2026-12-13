@@ -45,14 +45,16 @@ struct SocketInner {
 }
 impl SocketInner {
     fn new(bind: SocketAddr) -> Result<Self, Error> {
-        let r: Result<String, proto::BindError> =
-            ipc::request("netd/newsocket/tcp", proto::Bind(bind))?;
-        Ok(Self { topic: r? })
+        todo!();
+        // let r: Result<String, proto::BindError> =
+        //     ipc::request("netd/newsocket/tcp", proto::Bind(bind))?;
+        // Ok(Self { topic: r? })
     }
 
     fn request(&self, request: proto::Request) -> Result<proto::Reply, Error> {
-        let r: Result<proto::Reply, proto::Error> = ipc::request(&self.topic, request)?;
-        Ok(r?)
+        todo!();
+        // let r: Result<proto::Reply, proto::Error> = ipc::request(&self.topic, request)?;
+        // Ok(r?)
     }
 }
 

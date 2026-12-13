@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use hashbrown::HashSet;
 
 use libd7::{
-    ipc::{self, protocol::keyboard::KeyboardEvent, InternalSubscription, SubscriptionId},
+    ipc::{self, protocol::keyboard::KeyboardEvent},
     select,
 };
 

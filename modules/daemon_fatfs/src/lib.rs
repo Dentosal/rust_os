@@ -9,7 +9,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use libd7::fs::ipc_protocol as proto;
-use libd7::ipc::{self, InternalSubscription};
+use libd7::ipc;
 use libd7::select;
 
 mod cache;

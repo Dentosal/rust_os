@@ -1,14 +1,19 @@
 use core::arch::asm;
-use core::convert::TryFrom;
+use core::convert::{TryFrom, TryInto};
+use core::mem::MaybeUninit;
 use x86_64::{PhysAddr, VirtAddr};
 
-use d7abi::{
-    ipc::{AcknowledgeId, SubscriptionId},
-    process::ProcessId,
-    SyscallNumber,
-};
+use d7abi::{SyscallNumber, process::ProcessId};
 
-pub use d7abi::{ipc::SubscriptionFlags, MemoryProtectionFlags, SyscallErrorCode};
+pub use d7abi::{MemoryProtectionFlags, SyscallErrorCode};
+
+use super::{
+    capability::{Capability, RawCapability},
+    ipc::{
+        MAX_CAPABILITIES_PER_SELECT, MAX_CAPABILITIES_PER_SEND, Receiver, SendCapability, Sender,
+    },
+    process::Process,
+};
 
 macro_rules! syscall {
     ($n:expr; $a0:expr, $a1:expr, $a2:expr, $a3:expr, $a4:expr, $a5:expr) => {
@@ -28,6 +33,7 @@ pub type SyscallResult<T> = Result<T, SyscallErrorCode>;
 /// Allows any unsafe system call to be called, and doesn't protect from invalid arguments.
 pub unsafe fn syscall(number: u64, args: (u64, u64, u64, u64, u64, u64)) -> SyscallResult<(u64, u64, u64)> {
     let mut success: u64;
+    let result: (u64, u64, u64);
     let (r0, r1, r2): (u64, u64, u64);
 
     asm!("int 0xd7",
@@ -39,11 +45,12 @@ pub unsafe fn syscall(number: u64, args: (u64, u64, u64, u64, u64, u64)) -> Sysc
         in("r9") args.4,
         in("r10") args.5,
     );
+    result = (r0, r1, r2);
 
     if success == 1 {
-        Ok((r0, r1, r2))
+        Ok(result)
     } else if success == 0 {
-        let errcode = r0;
+        let errcode = result.0;
         Err(SyscallErrorCode::try_from(errcode)
             .unwrap_or_else(|_| panic!("System call: invalid error code {}", errcode)))
     } else {
@@ -61,9 +68,11 @@ pub fn exit(return_code: u64) -> ! {
     }
 }
 
-/// This system call never fails
-pub fn get_pid() -> ProcessId {
-    ProcessId::from_u64(unsafe { syscall!(SyscallNumber::get_pid).unwrap().0 })
+/// Get pid of a process by capability
+pub fn get_pid(process: &Process) -> SyscallResult<ProcessId> {
+    Ok(ProcessId::from_u64(unsafe {
+        syscall!(SyscallNumber::get_pid; process.cap_slot() as u64)?.0
+    }))
 }
 
 /// This system call never fails
@@ -76,7 +85,7 @@ pub fn debug_print(s: &str) {
 }
 
 /// Start a new process from an ELF image
-pub fn exec(image: &[u8], args: &[&str]) -> SyscallResult<ProcessId> {
+pub fn exec(image: &[u8], args: &[&str]) -> SyscallResult<(Process, Sender)> {
     let len = image.len() as u64;
     let slice = image.as_ptr() as u64;
 
@@ -91,8 +100,12 @@ pub fn exec(image: &[u8], args: &[&str]) -> SyscallResult<ProcessId> {
     }
 
     unsafe {
-        Ok(ProcessId::from_u64(
-            syscall!(SyscallNumber::exec; len, slice, args_raw.len() as u64, args_raw.as_ptr() as u64)?.0,
+        let cap_slot = syscall!(SyscallNumber::exec; len, slice, args_raw.len() as u64, args_raw.as_ptr() as u64)?
+        .0
+        .try_into().expect("Invalid returned cap slot");
+        Ok((
+            Process::from_cap_slot(cap_slot),
+            Sender::from_cap_slot(cap_slot.strict_add(1)),
         ))
     }
 }
@@ -112,111 +125,88 @@ pub fn sched_sleep_ns(ns: u64) -> SyscallResult<()> {
     unsafe { syscall!(SyscallNumber::sched_sleep_ns; ns).map(|_| ()) }
 }
 
-/// Subscribes to message by a filter
-pub fn ipc_subscribe(filter: &str, flags: SubscriptionFlags) -> SyscallResult<SubscriptionId> {
-    let len = filter.len() as u64;
-    let slice = filter.as_ptr() as u64;
+/// Create a new IPC channel pair
+pub fn ipc_make_channel() -> SyscallResult<(Sender, Receiver)> {
     unsafe {
-        Ok(SubscriptionId::from_u64(syscall!(
-            SyscallNumber::ipc_subscribe;
-            len, slice,
-            flags.bits()
-        )?
-        .0))
+        let slot: u64 = syscall!(SyscallNumber::ipc_make_channel)?.0;
+        let slot: u32 = slot.try_into().expect("Invalid capability slot");
+        Ok((
+            Sender::from_cap_slot(slot),
+            Receiver::from_cap_slot(slot.strict_add(1)),
+        ))
     }
 }
 
-/// Unsubscribes from messages
-pub fn ipc_unsubscribe(sub_id: SubscriptionId) -> SyscallResult<()> {
-    unsafe {
-        syscall!(
-            SyscallNumber::ipc_unsubscribe;
-            sub_id.as_u64()
-        )
-        .map(|_| ())
-    }
+/// Send a message without capabilities
+pub fn ipc_send_nocaps(to: &Sender, selector: u64, blocking: bool) -> SyscallResult<()> {
+    ipc_send(
+        to,
+        selector,
+        &[] as &[(SendCapability, &RawCapability)],
+        blocking,
+    )
 }
 
-/// Publish unreliable message (asynchronous)
-pub fn ipc_publish(topic: &str, data: &[u8]) -> SyscallResult<()> {
-    let len = topic.len() as u64;
-    let slice = topic.as_ptr() as u64;
-    unsafe {
-        syscall!(
-            SyscallNumber::ipc_publish;
-            len, slice,
-            data.len() as u64, data.as_ptr() as u64
-        )
-        .map(|_| ())
+/// Send a message and possibly capabilities
+/// Atomic capability transfer
+pub fn ipc_send(
+    to: &Sender, selector: u64, capabilities: &[(SendCapability, &impl Capability)], blocking: bool,
+) -> SyscallResult<()> {
+    assert!(capabilities.len() <= MAX_CAPABILITIES_PER_SEND);
+    let mut caps = [u64::MAX; MAX_CAPABILITIES_PER_SEND]; // Invalid slot as placeholder
+    for (i, (send, cap)) in capabilities.iter().enumerate() {
+        caps[i] = cap.cap_slot() as u64
+            | (match send {
+                SendCapability::Move => 0,
+                SendCapability::Copy => 1,
+            } << 32);
     }
-}
-
-/// Deliver reliable message (blocking)
-pub fn ipc_deliver(topic: &str, data: &[u8]) -> SyscallResult<()> {
-    let len = topic.len() as u64;
-    let slice = topic.as_ptr() as u64;
+    let flags = (capabilities.len() as u64) | ((blocking as u64) << 63);
     unsafe {
         syscall!(
-            SyscallNumber::ipc_deliver;
-            len, slice,
-            data.len() as u64, data.as_ptr() as u64
-        )
-        .map(|_| ())
-    }
-}
-
-/// Deliver a reply to a reliable message
-pub fn ipc_deliver_reply(topic: &str, data: &[u8]) -> SyscallResult<()> {
-    let len = topic.len() as u64;
-    let slice = topic.as_ptr() as u64;
-    unsafe {
-        syscall!(
-            SyscallNumber::ipc_deliver_reply;
-            len, slice,
-            data.len() as u64, data.as_ptr() as u64
+            SyscallNumber::ipc_send;
+            to.cap_slot()  as u64,
+            flags,
+            selector,
+            caps.as_ptr() as u64
         )
         .map(|_| ())
     }
 }
 
 /// Receive a message (blocking)
-pub fn ipc_receive(sub_id: SubscriptionId, buf: &mut [u8]) -> SyscallResult<usize> {
+pub fn ipc_receive(
+    receiver: &Receiver, capabilities: &mut [MaybeUninit<RawCapability>; MAX_CAPABILITIES_PER_SEND],
+) -> SyscallResult<(u64, usize)> {
+    let mut r_num_received: u64 = 0;
     unsafe {
-        syscall!(
+        let selector = syscall!(
             SyscallNumber::ipc_receive;
-            sub_id.as_u64(),
-            buf.len() as u64, buf.as_ptr() as u64
-        )
-        .map(|(count, _, _)| count as usize)
-    }
-}
-
-/// Acknowledge a reliable message
-pub fn ipc_acknowledge(
-    sub_id: SubscriptionId, ack_id: AcknowledgeId, positive: bool,
-) -> SyscallResult<()> {
-    unsafe {
-        syscall!(
-            SyscallNumber::ipc_acknowledge;
-            sub_id.as_u64(),
-            ack_id.as_u64(),
-            positive as u64
-        )
-        .map(|_| ())
+            receiver.cap_slot() as u64,
+            (&mut r_num_received) as *mut u64 as u64,
+            capabilities.as_ptr() as u64
+        )?.0;
+        Ok((selector, r_num_received as usize))
     }
 }
 
 /// Select first available message from a list of subscriptions
-pub fn ipc_select(sub_ids: &[SubscriptionId], nonblocking: bool) -> SyscallResult<usize> {
-    if sub_ids.is_empty() {
+pub fn ipc_select(receivers: &[&Receiver], nonblocking: bool) -> SyscallResult<usize> {
+    if receivers.is_empty() {
         panic!("Cannot ipc_select from an empty list");
+    }
+
+    assert!(receivers.len() <= MAX_CAPABILITIES_PER_SELECT);
+    let mut caps = [u64::MAX; MAX_CAPABILITIES_PER_SELECT]; // Invalid slot as placeholder
+    for (i, cap) in receivers.iter().enumerate() {
+        caps[i] = cap.cap_slot() as u64;
     }
 
     unsafe {
         Ok(syscall!(
             SyscallNumber::ipc_select;
-            sub_ids.len() as u64,
-            sub_ids.as_ptr() as u64,
+            receivers.len() as u64,
+            caps.as_ptr() as u64,
             nonblocking as u64
         )?
         .0 as usize)
@@ -264,19 +254,19 @@ pub unsafe fn irq_set_handler(irq: u8, code: &mut [u8]) -> SyscallResult<()> {
 /// Can override kernel data.
 pub unsafe fn mmap_physical(
     phys_addr: PhysAddr, virt_addr: VirtAddr, len: u64, flags: MemoryProtectionFlags,
-) -> SyscallResult<*mut u8> {
+) -> SyscallResult<()> {
     if len == 0 {
         panic!("Cannot mmap_physical an empty region");
     }
 
-    Ok(syscall!(
+    syscall!(
         SyscallNumber::mmap_physical;
         len,
         phys_addr.as_u64(),
         virt_addr.as_u64(),
         flags.bits() as u64
-    )?
-    .0 as *mut u8)
+    )?;
+    Ok(())
 }
 
 /// Allocate DMA-accessible region of the physical memory.
@@ -313,40 +303,42 @@ pub unsafe fn dma_free(phys_addr: PhysAddr, len: u64) -> SyscallResult<()> {
 ///
 /// # Safety
 ///
-/// Can be used to confuse thé memory manager, and usually
+/// Can be used to confuse the memory allocator, and usually
 /// should not be used outside of this library.
+///
+/// TODO: this should probably return the size allocated, as it'll be rounded up to pages or something?
+///
+/// The area must not be mapped yet. Returns a capability to the new memory region.
 pub unsafe fn mem_alloc(
     virt_addr: VirtAddr, len: usize, flags: MemoryProtectionFlags,
-) -> SyscallResult<()> {
+) -> SyscallResult<RawCapability> {
     if len == 0 {
         panic!("Cannot mem_alloc an empty region");
     }
 
-    syscall!(
+    let slot = syscall!(
         SyscallNumber::mem_alloc;
         len as u64,
         virt_addr.as_u64(),
         flags.bits() as u64
-    )?;
-    Ok(())
+    )?.0;
+    Ok(RawCapability::from_cap_slot(
+        slot.try_into().expect("Invalid capability slot"),
+    ))
 }
 
-/// Request a virtual memory area to be unmapped, and the
-/// physical memory backing that region to be freed
+/// Unmap a memory region from this process, and delete the capability.
+/// The physical memory is freed once no capabilities or mappings to it remain,
+/// in any process.
 ///
 /// # Safety
 ///
-/// Can be used to confuse thé memory manager, and usually
+/// Can be used to confuse the memory allocator, and usually
 /// should not be used outside of this library.
-pub unsafe fn mem_dealloc(virt_addr: VirtAddr, len: usize) -> SyscallResult<()> {
-    if len == 0 {
-        panic!("Cannot mem_alloc an empty region");
-    }
-
+pub unsafe fn mem_dealloc(memory: RawCapability) -> SyscallResult<()> {
     syscall!(
         SyscallNumber::mem_dealloc;
-        len as u64,
-        virt_addr.as_u64()
+        memory.cap_slot() as u64
     )?;
     Ok(())
 }

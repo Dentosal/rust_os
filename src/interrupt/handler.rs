@@ -171,7 +171,7 @@ pub(super) unsafe fn exception_irq1() {
 
         // Send to driver
         let mut sched = SCHEDULER.try_lock().unwrap();
-        crate::ipc::kernel_publish(&mut sched, "irq/keyboard", &byte);
+        // crate::ipc::kernel_publish(&mut sched, "irq/keyboard", &byte);
 
         // Interrupt over
         pic::PICS.lock().notify_eoi(0x21);
@@ -232,7 +232,7 @@ pub(super) unsafe extern "sysv64" fn irq_dynamic(interrupt: u64) -> u128 {
         let next_process = {
             let mut sched = SCHEDULER.try_lock().unwrap();
             let irq = interrupt - 0x30;
-            crate::ipc::kernel_publish(&mut sched, &format!("irq/{}", irq), &());
+            // crate::ipc::kernel_publish(&mut sched, &format!("irq/{}", irq), &());
             crate::driver::ioapic::lapic::write_eoi();
 
             sched.switch_current_or_next()
@@ -416,7 +416,7 @@ unsafe extern "C" fn process_interrupt_inner(
                 // Dynamic range
                 let mut sched = SCHEDULER.try_lock().unwrap();
                 let irq = interrupt - 0x30;
-                crate::ipc::kernel_publish(&mut sched, &format!("irq/{}", irq), &());
+                // crate::ipc::kernel_publish(&mut sched, &format!("irq/{}", irq), &());
                 crate::driver::ioapic::lapic::write_eoi();
                 handle_switch!(sched.switch_current_or_next());
             },

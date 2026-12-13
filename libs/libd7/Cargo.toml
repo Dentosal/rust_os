@@ -38,10 +38,6 @@ version = "0.4"
 default-features = false
 features = ["alloc", "serde"]
 
-[dependencies.lazy_static]
-version = "1.4"
-features = ["spin_no_std"]
-
 [dependencies.x86_64]
 git = "https://github.com/Dentosal/x86_64"
 features = ["use-serde"]
@@ -49,8 +45,10 @@ features = ["use-serde"]
 [dependencies.d7abi]
 path = "../d7abi"
 
-[dependencies.d7keymap]
-path = "../d7keymap"
-
 [dependencies.d7net]
 path = "../d7net"
+
+[features]
+# Skip bootstrap channel handling in _start,
+# used by initial process for instance
+custom-bootstrap-channel = []

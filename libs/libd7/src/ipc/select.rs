@@ -7,11 +7,11 @@ macro_rules! select_inner {
         error -> $e:ident => $ebody:expr
     ) => {
         {
-            use $crate::ipc::InternalSubscription;
+            use $crate::capability::Capability;
             use $crate::d7abi::SyscallErrorCode;
             let mut subs = ::alloc::vec::Vec::new();
-            $(subs.push($sub.sub_id());)*
-            $(subs.extend($any.iter().map(|v| v.sub_id()));)*
+            $(subs.push($sub.cap_id());)*
+            $(subs.extend($any.iter().map(|v| v.cap_id()));)*
             match $crate::syscall::ipc_select(&subs, $nonblocking) {
                 Ok(index) => 'select: {
                     let mut i = 0;

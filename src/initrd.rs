@@ -19,9 +19,16 @@ struct InitRD {
     slice: &'static [u8],
 }
 
+pub struct Info {
+    /// Start address
+    pub start_addr: PhysAddr,
+    /// Size in bytes
+    pub total_size: u64,
+}
+
 static INITRD: spin::Once<InitRD> = spin::Once::new();
 
-pub fn init(elf_data: ELFData) {
+pub fn init(elf_data: ELFData) -> Info {
     unsafe {
         // Get address
         let start_addr = PhysAddr::from_u64(page_align_up(elf_data.last_addr()));
@@ -53,6 +60,11 @@ pub fn init(elf_data: ELFData) {
             files: file_list.into_iter().map(|f| (f.name.clone(), f)).collect(),
             slice: core::slice::from_raw_parts(p.add(files_offset), files_len),
         });
+
+        Info {
+            start_addr,
+            total_size: size_total,
+        }
     }
 }
 

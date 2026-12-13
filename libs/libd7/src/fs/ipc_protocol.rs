@@ -7,9 +7,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
-/// Topic the filesystem daemon serves filesystem-wide requests on
-pub const FS_TOPIC: &str = "fatfsd";
-
 /// Path inside the filesystem, '/'-separated.
 /// Leading slash is optional, and paths are always relative to the root.
 pub type Path = String;

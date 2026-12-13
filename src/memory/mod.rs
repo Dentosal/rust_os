@@ -40,7 +40,7 @@ pub fn can_allocate() -> bool {
 }
 
 /// # Safety: the caller must ensure that this is called only once
-pub unsafe fn init() {
+pub unsafe fn init() -> crate::initrd::Info {
     unsafe {
         // Receive raw kernel elf image data before it's overwritten
         let elf_metadata = unsafe { elf_parser::parse_kernel_elf() };
@@ -90,13 +90,15 @@ pub unsafe fn init() {
         log::debug!("Allocation is now available");
 
         // InitRD
-        crate::initrd::init(elf_metadata);
+        let initrd_info = crate::initrd::init(elf_metadata);
 
         // Prepare a kernel stack for syscalls
         syscall_stack::init();
 
         // Load process switching code
         process_common_code::init();
+
+        initrd_info
     }
 }
 

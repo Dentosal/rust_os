@@ -5,23 +5,24 @@ README.md=README.md
 p_commoncode=build/process_common.bin
 
 # Services
+init=build/modules/init.elf
 serviced=build/modules/daemon_service.elf
-syslogd=build/modules/daemon_syslog.elf
-consoled=build/modules/daemon_console.elf
-fatfsd=build/modules/daemon_fatfs.elf
-netd=build/modules/daemon_net.elf
-rshd=build/modules/daemon_remote_shell.elf
-
-# Drivers
-driver_ata_pio=build/modules/driver_ata_pio.elf
-driver_rtc=build/modules/driver_rtc.elf
-driver_ps2=build/modules/driver_ps2.elf
-driver_pci=build/modules/driver_pci.elf
-driver_ne2k=build/modules/driver_ne2k.elf
-driver_rtl8139=build/modules/driver_rtl8139.elf
-
-# Applications
-examplebin=build/modules/examplebin.elf
+# syslogd=build/modules/daemon_syslog.elf
+# consoled=build/modules/daemon_console.elf
+# fatfsd=build/modules/daemon_fatfs.elf
+# netd=build/modules/daemon_net.elf
+# rshd=build/modules/daemon_remote_shell.elf
+# 
+# # Drivers
+# driver_ata_pio=build/modules/driver_ata_pio.elf
+# driver_rtc=build/modules/driver_rtc.elf
+# driver_ps2=build/modules/driver_ps2.elf
+# driver_pci=build/modules/driver_pci.elf
+# driver_ne2k=build/modules/driver_ne2k.elf
+# driver_rtl8139=build/modules/driver_rtl8139.elf
+# 
+# # Applications
+# examplebin=build/modules/examplebin.elf
 
 # Configuration files
 startup_services.json=build_config/files/startup_services.json

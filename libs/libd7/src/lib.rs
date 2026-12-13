@@ -10,9 +10,11 @@
 #![feature(alloc_error_handler)]
 #![feature(slice_ptr_get)]
 #![feature(impl_trait_in_assoc_type)]
-#![feature(stmt_expr_attributes)]
+#![feature(negative_impls)]
 
 mod allocator;
+
+pub mod bootstrap;
 
 // pub mod console;
 pub mod env;
@@ -21,9 +23,9 @@ pub mod ipc;
 pub mod net;
 pub mod process;
 pub mod random;
-pub mod service;
 pub mod syscall;
 pub mod time;
+pub mod capability;
 
 use core::alloc::Layout;
 use core::arch::asm;
@@ -72,16 +74,18 @@ static LOGGER: SimpleLogger = SimpleLogger;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() {
-    log::set_logger(&LOGGER)
-        .expect("Logger error");
+    log::set_logger(&LOGGER).expect("Logger error");
+
+    #[cfg(not(feature = "custom-bootstrap-channel"))]
+    bootstrap::bootstrap();
 
     let return_code = unsafe { main() };
-    self::syscall::exit(return_code);
+    syscall::exit(return_code);
 }
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    use self::syscall::debug_print;
+    use syscall::debug_print;
 
     let _ = debug_print("Panic! (attempting allocation to show error the message)");
 

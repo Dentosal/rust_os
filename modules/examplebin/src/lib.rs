@@ -11,19 +11,12 @@ use alloc::vec::Vec;
 extern crate libd7;
 
 use libd7::{
-    // console::Console,
     net::tcp,
-    service,
     syscall,
 };
 
 #[unsafe(no_mangle)]
 fn main() -> u64 {
-    // Wait until netd is available
-    println!("Wait for netd >");
-    service::wait_for_one("netd");
-    println!("Wait for netd <");
-
     if let Err(err) = main_inner() {
         println!("Error: {:?}", err);
         return 1;

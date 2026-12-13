@@ -16,14 +16,12 @@ pub enum SyscallNumber {
     random = 0x40,
     sched_yield = 0x50,
     sched_sleep_ns = 0x51,
-    ipc_subscribe = 0x70,
-    ipc_unsubscribe = 0x71,
-    ipc_publish = 0x72,
-    ipc_deliver = 0x73,
-    ipc_deliver_reply = 0x74,
-    ipc_receive = 0x75,
-    ipc_acknowledge = 0x76,
-    ipc_select = 0x77,
+    cap_duplicate = 0x60,
+    cap_delete = 0x61,
+    ipc_make_channel = 0x70,
+    ipc_send = 0x71,
+    ipc_receive = 0x72,
+    ipc_select = 0x73,
     kernel_log_read = 0x80,
     irq_set_handler = 0x84,
     mmap_physical = 0x90,
@@ -48,10 +46,12 @@ pub enum SyscallErrorCode {
     too_large,
     /// System call done in nonblocking mode would block
     would_block,
-    /// Invalid topic or topic filter
-    ipc_invalid_topic,
-    /// Mutually exclusive filter is already in use
-    ipc_filter_exclusion,
+    /// Capability slot too large
+    cap_slot_invalid,
+    /// Capability slot empty
+    cap_slot_empty,
+    /// Incorrect capabilty type for this operation
+    ipc_incorrect_cap,
     /// Reliable transfer failed: no targets selected
     ipc_delivery_no_target,
     /// Reliable transfer failed: target inbox is full
@@ -60,14 +60,10 @@ pub enum SyscallErrorCode {
     ipc_delivery_target_nack,
     /// Attempt use unsubscribed id
     ipc_unsubscribed,
-    /// Attempt to acknowledge a message again
-    ipc_re_acknowledge,
-    /// Someone else has already connected to this pipe
-    ipc_pipe_reserved,
-    /// Sender side process of the pipe has been terminated
-    ipc_pipe_sender_terminated,
     /// Permission error
     ipc_permission_error,
+    /// Attempting to use too many capabilities in a single ipc call
+    ipc_too_many_caps,
     /// Invalid UTF-8
     invalid_utf8,
     /// Invalid alignment of a pointer

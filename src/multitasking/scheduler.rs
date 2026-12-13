@@ -124,21 +124,15 @@ impl Scheduler {
             // processes waiting for the termination of this one
             self.queues.on_process_over(process.id());
 
-            // Close open ipc subscriptions and mailboxes
-            {
-                let mut ipc_manager = crate::ipc::IPC.try_lock().expect("IPC locked");
-                ipc_manager.on_process_over(self, process.id(), status.clone());
-            }
-
             // Publish the death of the process
-            crate::ipc::kernel_publish(
-                self,
-                "process/terminated",
-                &d7abi::ipc::protocol::ProcessTerminated {
-                    pid: process.id(),
-                    result: status,
-                },
-            );
+            // crate::ipc::kernel_publish(
+            //     self,
+            //     "process/terminated",
+            //     &d7abi::ipc::protocol::ProcessTerminated {
+            //         pid: process.id(),
+            //         result: status,
+            //     },
+            // );
 
             // TODO: Remove process data:
             // * Free stack frames, etc.

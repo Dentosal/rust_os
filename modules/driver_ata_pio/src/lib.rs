@@ -8,7 +8,6 @@ extern crate alloc;
 extern crate libd7;
 
 use alloc::vec::Vec;
-use libd7::ipc::InternalSubscription;
 use libd7::{ipc, select};
 
 mod ata_pio;

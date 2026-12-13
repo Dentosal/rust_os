@@ -46,6 +46,7 @@ mod command {
 
 bitflags! {
     /// Interrupt status flags
+    #[derive(Debug, Clone, Copy)]
     struct IntFlags: u16 {
         const RXOK = 0x01;
         const RXERR = 0x02;
@@ -57,20 +58,21 @@ bitflags! {
         const LENGTH_CHANGE = 0x2000;
         const SYSTEM_ERROR = 0x8000;
 
-        const ALL_SUPPORTED = Self::RXOK.bits
-                    | Self::RXERR.bits
-                    | Self::TXOK.bits
-                    | Self::TXERR.bits
-                    | Self::RX_BUFFER_OVERFLOW.bits
-                    | Self::LINK_CHANGE.bits
-                    | Self::RX_FIFO_OVERFLOW.bits
-                    | Self::LENGTH_CHANGE.bits
-                    | Self::SYSTEM_ERROR.bits;
+        const ALL_SUPPORTED = Self::RXOK.bits()
+                    | Self::RXERR.bits()
+                    | Self::TXOK.bits()
+                    | Self::TXERR.bits()
+                    | Self::RX_BUFFER_OVERFLOW.bits()
+                    | Self::LINK_CHANGE.bits()
+                    | Self::RX_FIFO_OVERFLOW.bits()
+                    | Self::LENGTH_CHANGE.bits()
+                    | Self::SYSTEM_ERROR.bits();
     }
 }
 
 bitflags! {
     /// Receive status flags
+    #[derive(Debug, Clone, Copy)]
     struct RxStatus: u16 {
         const MULTICAST = 0x8000;
         const PHYSICAL_MATCH = 0x4000;
@@ -83,7 +85,7 @@ bitflags! {
         const OK = 0x01;
 
         const ALL_ERRORS =
-            Self::INVALID_SYMBOL_ERROR.bits | Self::CRC_ERROR.bits | Self::FRAME_ALIGNMENT_ERROR.bits;
+            Self::INVALID_SYMBOL_ERROR.bits() | Self::CRC_ERROR.bits() | Self::FRAME_ALIGNMENT_ERROR.bits();
     }
 }
 

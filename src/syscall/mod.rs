@@ -1,17 +1,22 @@
+//! TODO: reject unused nonzero args
+
 use alloc::borrow::ToOwned;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::convert::{TryFrom, TryInto};
 use core::time::Duration;
 use core::{fmt, mem, ptr};
+use d7abi::ipc::MAX_CAPABILITIES_PER_SEND;
 use hashbrown::HashSet;
+use spin::Mutex;
 use x86_64::structures::paging::PageTableFlags as Flags;
 use x86_64::{PhysAddr, VirtAddr};
 
 use d7abi::SyscallErrorCode as ErrorCode;
-use d7abi::ipc::SubscriptionFlags;
 
-use crate::ipc;
+use crate::capability::{Capability, CapabilitySlot, Object, Permissions, ProcessPermissions};
+use crate::ipc::{self, Mailbox};
 use crate::memory::phys::OutOfMemory;
 use crate::memory::{self, phys_to_virt, prelude::*};
 use crate::multitasking::{Process, ProcessId, SCHEDULER, Scheduler, WaitFor, process};
@@ -124,7 +129,23 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
     if let Ok(sc) = SC::try_from(rsc.routine) {
         match sc {
             SC::exit => SyscallResult::Terminate(process::ProcessResult::Completed(rsc.args.0)),
-            SC::get_pid => SyscallResult::Continue(Ok(pid.as_u64())),
+            SC::get_pid => {
+                let (cap_slot, _, _, _, _, _) = rsc.args;
+
+                let Ok(cap_slot) = CapabilitySlot::try_from(cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
+                };
+
+                let Some(cap) = process.capabilities.get(&cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
+                };
+
+                let Object::Process { id, .. } = cap.object else {
+                    return SyscallResult::Continue(Err(ErrorCode::ipc_incorrect_cap.into()));
+                };
+
+                SyscallResult::Continue(Ok(id.as_u64()))
+            },
             SC::debug_print => {
                 let (str_len, str_ptr, _, _, _, _) = rsc.args;
 
@@ -178,7 +199,8 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
 
                 let image_ptr = VirtAddr::new(image_ptr);
-                if let Some((_area, slice)) = unsafe { process.memory_slice(image_ptr, image_len) }
+                let pid = if let Some((_area, slice)) =
+                    unsafe { process.memory_slice(image_ptr, image_len) }
                 {
                     log::debug!("[pid={:2}] exec len={:?} args={:?}", pid, slice.len(), args);
 
@@ -189,16 +211,52 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     log::debug!("[pid={:2}] exec elf ok", pid);
 
                     match sched.spawn(args.as_slice(), elfimage) {
-                        Ok(pid) => SyscallResult::Continue(Ok(unsafe { pid.as_u64() })),
+                        Ok(pid) => pid,
                         Err(OutOfMemory) => {
-                            SyscallResult::Continue(Err(ErrorCode::out_of_memory.into()))
+                            return SyscallResult::Continue(Err(ErrorCode::out_of_memory.into()));
                         },
                     }
                 } else {
-                    SyscallResult::Terminate(process::ProcessResult::Failed(
+                    return SyscallResult::Terminate(process::ProcessResult::Failed(
                         process::Error::Pointer(image_ptr),
-                    ))
-                }
+                    ));
+                };
+
+                let cap_slot_start = process.next_capability_id;
+
+                // Attach process control capability to creator process
+                process
+                    .capabilities
+                    .insert(process.next_capability_id, Capability {
+                        permissions: Permissions::all(),
+                        object: Object::Process {
+                            id: pid,
+                            permissions: ProcessPermissions::all(),
+                        },
+                    });
+                process.next_capability_id = process.next_capability_id.strict_add(1);
+
+                // Attach bootstrap channel capability to creator process
+                let Object::Receiver(ref rx) = sched
+                    .process_by_id(pid)
+                    .unwrap()
+                    .capabilities
+                    .get(&0)
+                    .expect("Missing bootstrap channel")
+                    .object
+                else {
+                    panic!("Unexpected bootstrap channel object type");
+                };
+                let sender = Object::Sender(Arc::downgrade(&rx));
+                process
+                    .capabilities
+                    .insert(process.next_capability_id, Capability {
+                        permissions: Permissions::all(),
+                        object: sender,
+                    });
+                process.next_capability_id = process.next_capability_id.strict_add(1);
+
+                SyscallResult::Continue(Ok(cap_slot_start as u64))
             },
             SC::random => {
                 let (entropy, _, _, _, _, _) = rsc.args;
@@ -223,298 +281,250 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     todo!(); // If core != BSP, push into a set-to-sleep queue
                 }
             },
-            SC::ipc_subscribe => {
-                let (filter_len, filter_ptr, flags, _, _, _) = rsc.args;
-                let Some(flags) = SubscriptionFlags::from_bits(flags) else {
-                    return SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::SyscallArgument,
-                    ));
+            SC::cap_duplicate => {
+                todo!();
+            },
+            SC::cap_delete => {
+                todo!();
+            },
+            SC::ipc_make_channel => {
+                let (_, _, _, _, _, _) = rsc.args;
+
+                let mailbox = Arc::new(Mutex::new(Mailbox::new()));
+                let weak_mailbox = Arc::downgrade(&mailbox);
+
+                let cap_id_start = process.next_capability_id;
+                process
+                    .capabilities
+                    .insert(process.next_capability_id, Capability {
+                        permissions: Permissions::all(),
+                        object: Object::Receiver(mailbox),
+                    });
+                process.next_capability_id = process.next_capability_id.strict_add(1);
+                process
+                    .capabilities
+                    .insert(process.next_capability_id, Capability {
+                        permissions: Permissions::all(),
+                        object: Object::Sender(weak_mailbox),
+                    });
+                process.next_capability_id = process.next_capability_id.strict_add(1);
+
+                SyscallResult::Continue(Ok(cap_id_start as u64))
+            },
+            SC::ipc_send => {
+                let (dst_cap_slot, flags_and_len, selector, send_caps_ptr, _, _) = rsc.args;
+
+                let Ok(dst_cap_slot) = CapabilitySlot::try_from(dst_cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
                 };
 
-                let filter_len = try_len!(filter_len);
-                let filter_ptr = VirtAddr::new(filter_ptr);
-                if let Some((_area, slice)) =
-                    unsafe { process.memory_slice(filter_ptr, filter_len) }
-                {
-                    let filter_str = try_str!(slice);
-                    let filter = try_ipc!(ipc::TopicFilter::try_new(
-                        filter_str,
-                        !flags.contains(SubscriptionFlags::PREFIX)
-                    ));
-
-                    log::debug!("[pid={:2}] ipc_subscribe {:?} {:?}", pid, filter, flags);
-
-                    let mut ipc_manager = ipc::IPC.try_lock().expect("IPC LOCKED");
-                    let sub_id = try_ipc!(ipc_manager.subscribe(
-                        pid,
-                        filter,
-                        flags.contains(SubscriptionFlags::RELIABLE),
-                        flags.contains(SubscriptionFlags::PIPE),
-                    ));
-
-                    SyscallResult::Continue(Ok(sub_id.as_u64()))
-                } else {
-                    SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(filter_ptr),
-                    ))
-                }
-            },
-            SC::ipc_unsubscribe => {
-                let (sub_id, _, _, _, _, _) = rsc.args;
-                let sub_id = ipc::SubscriptionId::from_u64(sub_id);
-
-                log::debug!("[pid={:2}] ipc_unsubscribe {:?}", pid, sub_id);
-
-                let mut ipc_manager = ipc::IPC.try_lock().expect("IPC LOCKED");
-                try_ipc!(ipc_manager.unsubscribe(pid, sub_id).consume_events(sched));
-
-                SyscallResult::Continue(Ok(0))
-            },
-            SC::ipc_publish => {
-                let (topic_len, topic_ptr, data_len, data_ptr, _, _) = rsc.args;
-                let topic_len = try_len!(topic_len);
-                let topic_ptr = VirtAddr::new(topic_ptr);
-                let data_len = try_len!(data_len);
-                let data_ptr = VirtAddr::new(data_ptr);
-
-                let topic = if let Some((_area, topic_slice)) =
-                    unsafe { process.memory_slice(topic_ptr, topic_len) }
-                {
-                    let topic_str = try_str!(topic_slice);
-                    try_ipc!(ipc::Topic::try_new(topic_str))
-                } else {
-                    return SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(topic_ptr),
-                    ));
+                let Some(dst_cap) = process.capabilities.get(&dst_cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
                 };
 
-                log::trace!(
-                    "[pid={:2}] ipc_publish topic={:?} len={:?}",
-                    pid,
-                    topic,
-                    data_len
-                );
-
-                if let Some((_area, data_slice)) =
-                    unsafe { process.memory_slice(data_ptr, data_len) }
-                {
-                    let mut ipc_manager = ipc::IPC.try_lock().expect("IPC LOCKED");
-                    try_ipc!(ipc_manager.publish(topic, data_slice).consume_events(sched));
-
-                    SyscallResult::Continue(Ok(0))
-                } else {
-                    SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(data_ptr),
-                    ))
-                }
-            },
-            SC::ipc_deliver => {
-                let (topic_len, topic_ptr, data_len, data_ptr, _, _) = rsc.args;
-                let topic_len = try_len!(topic_len);
-                let topic_ptr = VirtAddr::new(topic_ptr);
-                let data_len = try_len!(data_len);
-                let data_ptr = VirtAddr::new(data_ptr);
-
-                let mut ipc_manager = ipc::IPC.try_lock().expect("IPC LOCKED");
-
-                // Delivery complete
-                if ipc_manager.delivery_complete(pid) {
-                    log::trace!("[pid={:2}] ipc_deliver complete", pid);
-
-                    try_ipc!(ipc_manager.after_delivery(pid).consume_events(sched));
-                    return SyscallResult::Continue(Ok(0));
-                }
-
-                let topic = if let Some((_area, topic_slice)) =
-                    unsafe { process.memory_slice(topic_ptr, topic_len) }
-                {
-                    let topic_str = try_str!(topic_slice);
-                    try_ipc!(ipc::Topic::try_new(topic_str))
-                } else {
-                    return SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(topic_ptr),
-                    ));
+                let Object::Sender(ref tx) = dst_cap.object else {
+                    return SyscallResult::Continue(Err(ErrorCode::ipc_incorrect_cap.into()));
                 };
 
-                log::trace!(
-                    "[pid={:2}] ipc_deliver topic={:?} len={:?}",
-                    pid,
-                    topic,
-                    data_len
-                );
+                let blocking = (flags_and_len >> 63) != 0;
+                let len = ((flags_and_len << 1) >> 1) as usize;
 
-                if let Some((_area, data_slice)) =
-                    unsafe { process.memory_slice(data_ptr, data_len) }
-                {
-                    let deliver = try_ipc!(
-                        ipc_manager
-                            .deliver(pid, topic, data_slice)
-                            .consume_events(sched)
-                    );
+                if len > MAX_CAPABILITIES_PER_SEND {
+                    return SyscallResult::Continue(Err(ErrorCode::ipc_too_many_caps.into()));
+                }
 
-                    match deliver {
-                        ipc::Deliver::Process(event) => {
-                            SyscallResult::RepeatAfter(WaitFor::Event(event))
-                        },
-                        ipc::Deliver::Kernel => SyscallResult::Continue(Ok(0)),
+                // Release the borrow of the process capability table
+                let tx = tx.clone();
+
+                // Read the capability list: each entry is a u64, with
+                // the slot in the low 32 bits and the mode in the high 32 bits
+                let mut to_send: Vec<(CapabilitySlot, bool)> = Vec::with_capacity(len);
+                if len > 0 {
+                    let send_caps_ptr = VirtAddr::new(send_caps_ptr);
+                    let Some((_area, slice)) = (unsafe {
+                        process.memory_slice(send_caps_ptr, mem::size_of::<u64>() * len)
+                    }) else {
+                        return SyscallResult::Terminate(process::ProcessResult::Failed(
+                            process::Error::Pointer(send_caps_ptr),
+                        ));
+                    };
+                    for chunk in slice.chunks_exact(mem::size_of::<u64>()) {
+                        let entry = u64::from_le_bytes(chunk.try_into().unwrap());
+                        let slot = entry as CapabilitySlot;
+                        let is_copy = match entry >> 32 {
+                            0 => false,
+                            1 => true,
+                            _ => {
+                                return SyscallResult::Continue(Err(ErrorCode::unsupported.into()));
+                            },
+                        };
+                        to_send.push((slot, is_copy));
                     }
-                } else {
-                    SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(data_ptr),
-                    ))
                 }
-            },
-            SC::ipc_deliver_reply => {
-                let (topic_len, topic_ptr, data_len, data_ptr, _, _) = rsc.args;
-                let topic_len = try_len!(topic_len);
-                let topic_ptr = VirtAddr::new(topic_ptr);
-                let data_len = try_len!(data_len);
-                let data_ptr = VirtAddr::new(data_ptr);
 
-                let mut ipc_manager = ipc::IPC.try_lock().expect("IPC LOCKED");
+                // Validate all capabilities before modifying anything, so that the
+                // transfer is atomic. A moved slot cannot appear in the list again.
+                let mut moved: HashSet<CapabilitySlot> = HashSet::new();
+                let mut payload = Vec::with_capacity(len);
+                for &(slot, is_copy) in &to_send {
+                    if moved.contains(&slot) {
+                        return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
+                    }
+                    let Some(cap) = process.capabilities.get(&slot) else {
+                        return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
+                    };
+                    let mut required = Permissions::TRANSFER;
+                    if is_copy {
+                        required |= Permissions::DUPLICATE;
+                    }
+                    if !cap.permissions.contains(required) {
+                        return SyscallResult::Continue(
+                            Err(ErrorCode::ipc_permission_error.into()),
+                        );
+                    }
+                    if !is_copy {
+                        moved.insert(slot);
+                    }
+                    payload.push(cap.clone());
+                }
 
-                let topic = if let Some((_area, topic_slice)) =
-                    unsafe { process.memory_slice(topic_ptr, topic_len) }
-                {
-                    let topic_str = try_str!(topic_slice);
-                    try_ipc!(ipc::Topic::try_new(topic_str))
-                } else {
-                    return SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(topic_ptr),
-                    ));
+                let Some(mailbox) = tx.upgrade() else {
+                    return SyscallResult::Continue(Err(ErrorCode::ipc_delivery_no_target.into()));
                 };
 
-                log::trace!(
-                    "[pid={:2}] ipc_deliver_reply topic={:?} len={:?}",
-                    pid,
-                    topic,
-                    data_len
-                );
-
-                if let Some((_area, data_slice)) =
-                    unsafe { process.memory_slice(data_ptr, data_len) }
-                {
-                    let result = ipc_manager
-                        .deliver_reply(pid, topic, data_slice)
-                        .consume_events(sched);
-
-                    try_ipc!(result);
-                    SyscallResult::Continue(Ok(0))
-                } else {
-                    SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(data_ptr),
-                    ))
+                let push_result = mailbox
+                    .lock()
+                    .push_reliable(ipc::Message { selector, payload });
+                match push_result {
+                    Ok(event) => {
+                        // Delivered, remove moved capabilities from the sender
+                        for slot in moved {
+                            process.capabilities.remove(&slot);
+                        }
+                        if let Some(ipc::TriggerEvent(event)) = event {
+                            sched.on_explicit_event(event);
+                        }
+                        SyscallResult::Continue(Ok(0))
+                    },
+                    Err(_) if blocking => {
+                        // TODO: wait for an explicit "space available" event instead of polling
+                        SyscallResult::RepeatAfter(WaitFor::None)
+                    },
+                    Err(_) => {
+                        SyscallResult::Continue(Err(ErrorCode::ipc_delivery_target_full.into()))
+                    },
                 }
             },
             SC::ipc_receive => {
-                let (sub_id, buf_len, buf_ptr, _, _, _) = rsc.args;
-                let sub_id = ipc::SubscriptionId::from_u64(sub_id);
-                let buf_len = try_len!(buf_len);
-                let buf_ptr = VirtAddr::new(buf_ptr);
-                if let Some((_area, slice)) = unsafe { process.memory_slice_mut(buf_ptr, buf_len) }
-                {
-                    log::trace!(
-                        "[pid={:2}] ipc_receive sub={:?} len={:?}",
-                        pid,
-                        sub_id,
-                        buf_len
-                    );
+                let (cap_slot, written_count_ptr, recv_caps_buf_ptr, _, _, _) = rsc.args;
+                let Ok(cap_slot) = CapabilitySlot::try_from(cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
+                };
 
-                    let mut ipc_manager = ipc::IPC.try_lock().expect("IPC LOCKED");
-                    let message_or_event =
-                        try_ipc!(ipc_manager.receive(pid, sub_id).consume_events(sched));
+                let Some(cap) = process.capabilities.get(&cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
+                };
 
-                    let msg = match message_or_event {
-                        Ok(msg) => msg,
-                        Err(event) => {
-                            return SyscallResult::RepeatAfter(WaitFor::Event(event));
-                        },
-                    };
+                let Object::Receiver(ref rx) = cap.object else {
+                    return SyscallResult::Continue(Err(ErrorCode::ipc_incorrect_cap.into()));
+                };
 
-                    let ser_msg = pinecone::to_vec(&msg).unwrap();
+                let msg = match rx.lock().pop_or_event() {
+                    Ok(msg) => msg,
+                    Err(event) => {
+                        return SyscallResult::RepeatAfter(WaitFor::Event(event));
+                    },
+                };
 
-                    if ser_msg.len() > slice.len() {
-                        panic!(
-                            "Buffer too small msg_len={} buf_len={}",
-                            ser_msg.len(),
-                            slice.len()
-                        ); // TODO: client error
-                    }
-
-                    slice[..ser_msg.len()].copy_from_slice(&ser_msg);
-
-                    SyscallResult::Continue(Ok(ser_msg.len() as u64))
-                } else {
-                    SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(buf_ptr),
-                    ))
+                // Reserve capabilities
+                let num_recv_caps = msg.payload.len();
+                let mut ids = [CapabilitySlot::default(); MAX_CAPABILITIES_PER_SEND];
+                for (i, cap) in msg.payload.into_iter().enumerate() {
+                    ids[i] = process.next_capability_id;
+                    process.capabilities.insert(process.next_capability_id, cap);
+                    // TODO: reuse old ids on overflow?
+                    process.next_capability_id = process.next_capability_id.strict_add(1);
                 }
-            },
-            SC::ipc_acknowledge => {
-                let (sub_id, ack_id, positive, _, _, _) = rsc.args;
-                let sub_id = ipc::SubscriptionId::from_u64(sub_id);
-                let ack_id = ipc::AcknowledgeId::from_u64(ack_id);
-                let positive = positive != 0;
 
-                log::trace!(
-                    "[pid={:2}] ipc_acknowledge sub={:?} ack_id={:?} positive={:?}",
-                    pid,
-                    sub_id,
-                    ack_id,
-                    positive
-                );
+                // Copy received count
+                let written_count_ptr = VirtAddr::new(written_count_ptr);
+                if let Some((_area, slice)) =
+                    unsafe { process.memory_slice_mut(written_count_ptr, 8) }
+                {
+                    slice.copy_from_slice(&(num_recv_caps as u64).to_le_bytes());
+                } else {
+                    return SyscallResult::Terminate(process::ProcessResult::Failed(
+                        process::Error::Pointer(written_count_ptr),
+                    ));
+                }
 
-                let mut ipc_manager = ipc::IPC.try_lock().expect("IPC LOCKED");
-                try_ipc!(
-                    ipc_manager
-                        .acknowledge(sub_id, ack_id, positive)
-                        .consume_events(sched)
-                );
-                SyscallResult::Continue(Ok(0))
+                // Copy actually received items
+                let recv_caps_buf_ptr = VirtAddr::new(recv_caps_buf_ptr);
+                if let Some((_area, slice)) = unsafe {
+                    process.memory_slice_mut(
+                        recv_caps_buf_ptr,
+                        mem::size_of::<u32>() * MAX_CAPABILITIES_PER_SEND,
+                    )
+                } {
+                    for (w, cap_slot) in
+                        unsafe { slice.as_chunks_unchecked_mut::<{ mem::size_of::<u32>() }>() }
+                            .iter_mut()
+                            .zip(ids[..num_recv_caps].into_iter())
+                    {
+                        w.copy_from_slice(&cap_slot.to_le_bytes());
+                    }
+                } else {
+                    return SyscallResult::Terminate(process::ProcessResult::Failed(
+                        process::Error::Pointer(recv_caps_buf_ptr),
+                    ));
+                }
+
+                SyscallResult::Continue(Ok(msg.selector))
             },
             SC::ipc_select => {
-                let (subs_len, subs, nonblocking, _, _, _) = rsc.args;
+                todo!();
+                // let (subs_len, subs, nonblocking, _, _, _) = rsc.args;
 
-                if subs_len == 0 {
-                    return SyscallResult::Continue(Err(ErrorCode::empty_list_argument.into()));
-                }
+                // if subs_len == 0 {
+                //     return SyscallResult::Continue(Err(ErrorCode::empty_list_argument.into()));
+                // }
 
-                let subs = VirtAddr::new(subs);
+                // let subs = VirtAddr::new(subs);
 
-                let mut ipc_manager = ipc::IPC.try_lock().expect("IPC LOCKED");
-                let size = mem::size_of::<ipc::SubscriptionId>() as u64;
-                let blocking = nonblocking == 0;
+                // let mut ipc_manager = ipc::IPC.try_lock().expect("IPC LOCKED");
+                // let size = mem::size_of::<ipc::SubscriptionId>() as u64;
+                // let blocking = nonblocking == 0;
 
-                log::trace!("ipc_select n={} blocking={}", subs_len, blocking);
+                // log::trace!("ipc_select n={} blocking={}", subs_len, blocking);
 
-                if let Some((_area, subs_slice)) =
-                    unsafe { process.memory_slice(subs, try_len!(subs_len * size)) }
-                {
-                    let mut conditions = Vec::new();
-                    for (index, sub_bytes) in subs_slice.chunks_exact(8).enumerate() {
-                        let sub_id = ipc::SubscriptionId::from_u64(u64::from_le_bytes(
-                            sub_bytes.try_into().unwrap(),
-                        ));
-                        let condition = ipc_manager.waiting_for(sub_id);
-                        log::trace!("* {:?} condition = {:?}", sub_id, condition);
+                // if let Some((_area, subs_slice)) =
+                //     unsafe { process.memory_slice(subs, try_len!(subs_len * size)) }
+                // {
+                //     let mut conditions = Vec::new();
+                //     for (index, sub_bytes) in subs_slice.chunks_exact(8).enumerate() {
+                //         let sub_id = ipc::SubscriptionId::from_u64(u64::from_le_bytes(
+                //             sub_bytes.try_into().unwrap(),
+                //         ));
+                //         let condition = ipc_manager.waiting_for(sub_id);
+                //         log::trace!("* {:?} condition = {:?}", sub_id, condition);
 
-                        if condition == WaitFor::None {
-                            return SyscallResult::Continue(Ok(index as u64));
-                        }
+                //         if condition == WaitFor::None {
+                //             return SyscallResult::Continue(Ok(index as u64));
+                //         }
 
-                        conditions.push(condition);
-                    }
+                //         conditions.push(condition);
+                //     }
 
-                    if !blocking {
-                        return SyscallResult::Continue(Err(ErrorCode::would_block.into()));
-                    }
+                //     if !blocking {
+                //         return SyscallResult::Continue(Err(ErrorCode::would_block.into()));
+                //     }
 
-                    SyscallResult::RepeatAfter(WaitFor::FirstOf(conditions))
-                } else {
-                    SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(subs),
-                    ))
-                }
+                //     SyscallResult::RepeatAfter(WaitFor::FirstOf(conditions))
+                // } else {
+                //     SyscallResult::Terminate(process::ProcessResult::Failed(
+                //         process::Error::Pointer(subs),
+                //     ))
+                // }
             },
             SC::kernel_log_read => {
                 let (buf_len, buf_ptr, _, _, _, _) = rsc.args;
@@ -663,23 +673,19 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 );
 
                 match process.memory_alloc(area_ptr, area_len, flags) {
-                    Ok(()) => SyscallResult::Continue(Ok(0)),
+                    Ok(slot) => SyscallResult::Continue(Ok(slot as u64)),
                     Err(code) => SyscallResult::Continue(Err(code.into())),
                 }
             },
             SC::mem_dealloc => {
-                let (area_len, area_ptr, _, _, _, _) = rsc.args;
-                let area_len = area_len as usize;
-                let area_ptr = VirtAddr::new(area_ptr);
+                let (cap_slot, _, _, _, _, _) = rsc.args;
+                let Ok(cap_slot) = CapabilitySlot::try_from(cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
+                };
 
-                log::debug!(
-                    "[pid={:2}] mem_dealloc ptr={:p} len={:x}",
-                    pid,
-                    area_ptr,
-                    area_len
-                );
+                log::debug!("[pid={:2}] mem_dealloc slot={}", pid, cap_slot);
 
-                match process.memory_dealloc(area_ptr, area_len) {
+                match process.memory_dealloc(cap_slot) {
                     Ok(()) => SyscallResult::Continue(Ok(0)),
                     Err(code) => SyscallResult::Continue(Err(code.into())),
                 }

@@ -28,8 +28,9 @@ impl From<SyscallErrorCode> for Error {
 }
 
 fn fs_request(request: proto::Request) -> Result<proto::Reply, Error> {
-    let r: Result<proto::Reply, proto::Error> = ipc::request(proto::FS_TOPIC, request)?;
-    Ok(r?)
+    todo!();
+    // let r: Result<proto::Reply, proto::Error> = ipc::request(proto::FS_TOPIC, request)?;
+    // Ok(r?)
 }
 
 fn fs_request_nodata(request: proto::Request) -> Result<(), Error> {
@@ -120,8 +121,9 @@ impl File {
     }
 
     fn request(&self, request: proto::FileRequest) -> Result<proto::FileReply, Error> {
-        let r: Result<proto::FileReply, proto::Error> = ipc::request(&self.topic, request)?;
-        Ok(r?)
+        todo!();
+        // let r: Result<proto::FileReply, proto::Error> = ipc::request(&self.topic, request)?;
+        // Ok(r?)
     }
 
     fn request_nodata(&self, request: proto::FileRequest) -> Result<(), Error> {

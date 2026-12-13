@@ -52,6 +52,7 @@ mod reg {
 
 bitflags! {
     /// Interrupt status flags
+    #[derive(Debug, Clone, Copy)]
     struct IntStatus: u8 {
         /// Reset state, or buffer overflow
         const RESET = 1 << 7;
@@ -70,10 +71,11 @@ bitflags! {
         // Packet received succesfully
         const RX_OK = 1 << 0;
 
-        const ERRORS = Self::RX_BUFFER_FULL.bits | Self::TX_ERROR.bits| Self::RX_ERROR.bits;
+        const ERRORS = Self::RX_BUFFER_FULL.bits() | Self::TX_ERROR.bits()| Self::RX_ERROR.bits();
     }
 
     /// Receive status flags
+    #[derive(Debug, Clone, Copy)]
     struct RxStatus: u8 {
         /// Defer on carrier or collision
         const DEFER = 1 << 7;
@@ -92,7 +94,7 @@ bitflags! {
         // No errors
         const SUCCESS = 1 << 0;
 
-        const ERRORS = Self::MISSING.bits | Self::FRAME_ALIGN_ERROR.bits | Self::CRC_ERROR.bits;
+        const ERRORS = Self::MISSING.bits() | Self::FRAME_ALIGN_ERROR.bits() | Self::CRC_ERROR.bits();
     }
 }
 
@@ -348,7 +350,7 @@ impl Ne2k {
         unsafe {
             let base = self.io_base;
             let port = |n| UnsafePort::<u8>::new(base + n);
-            port(reg::page0::ISR).write(clear.bits);
+            port(reg::page0::ISR).write(clear.bits());
         }
     }
 
@@ -357,7 +359,7 @@ impl Ne2k {
         unsafe {
             let base = self.io_base;
             let port = |n| UnsafePort::<u8>::new(base + n);
-            port(reg::page0::W_IMR).write(mask.bits);
+            port(reg::page0::W_IMR).write(mask.bits());
         }
     }
 

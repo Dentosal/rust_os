@@ -4,7 +4,7 @@ use hashbrown::HashMap;
 use core::time::Duration;
 
 use libd7::{
-    ipc::{self, InternalSubscription, SubscriptionId},
+    ipc,
     net::tcp::socket_ipc_protocol::{BindError, Error, Reply, Request},
     net::{d7net::*, NetworkError, SocketId},
     random, time,

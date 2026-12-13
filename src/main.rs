@@ -28,7 +28,6 @@
 #![feature(abi_x86_interrupt)]
 #![feature(alloc_error_handler)]
 #![feature(ptr_metadata)]
-#![feature(stmt_expr_attributes)]
 #![feature(trait_alias)]
 
 use core::alloc::Layout;
@@ -50,6 +49,7 @@ mod util;
 mod driver;
 
 // Everything else
+mod capability;
 mod cpuid;
 mod initrd;
 mod interrupt;
@@ -57,12 +57,12 @@ mod ipc;
 mod memory;
 mod multitasking;
 mod random;
-mod services;
-mod signature;
 mod smp;
 mod syscall;
 mod syslog;
 mod time;
+
+use crate::{capability::Object, ipc::Message};
 
 use self::multitasking::SCHEDULER;
 
@@ -74,10 +74,10 @@ pub extern "C" fn rust_main() -> ! {
 
     driver::uart::init();
     syslog::enable();
-    unsafe {
+    let initrd_info = unsafe {
         driver::pic::init();
         interrupt::init();
-        memory::init();
+        let initrd_info = memory::init();
         interrupt::init_after_memory();
         cpuid::init();
         random::init();
@@ -85,8 +85,9 @@ pub extern "C" fn rust_main() -> ! {
         smp::init();
         driver::ioapic::init_bsp();
         // smp::start_all();
-    }
-    services::init();
+
+        initrd_info
+    };
 
     #[cfg(feature = "self-test")]
     {
@@ -99,13 +100,38 @@ pub extern "C" fn rust_main() -> ! {
 
     syslog::disable_direct_vga();
 
-    // Start service daemon
+    // Start init process
     {
-        let bytes = crate::initrd::read("serviced").expect("serviced missing from initrd");
+        let bytes = crate::initrd::read("init").expect("init missing from initrd");
         let elfimage = multitasking::load_elf(bytes).expect("Could not load image");
 
         let mut sched = SCHEDULER.try_lock().unwrap();
-        sched.spawn(&[], elfimage).unwrap();
+        let init_pid = sched.spawn(&[], elfimage).unwrap();
+        // Grab bootstrap channel mailbox and inject necessary handles, namely initrd memory
+        let Object::Receiver(ref mut mailbox) = sched
+            .process_by_id_mut(init_pid)
+            .unwrap()
+            .capabilities
+            .get_mut(&0)
+            .unwrap()
+            .object
+        else {
+            panic!("Unexpected bootstrap capability Object type");
+        };
+        mailbox
+            .lock()
+            .push_reliable(Message {
+                selector: initrd_info.start_addr.as_u64(),
+                payload: vec![],
+            })
+            .expect("Mailbox full, how?");
+        mailbox
+            .lock()
+            .push_reliable(Message {
+                selector: initrd_info.total_size,
+                payload: vec![],
+            })
+            .expect("Mailbox full, how?");
     }
 
     // Hand over to the process scheduler

@@ -307,7 +307,7 @@ impl RTL8139 {
             log::debug!("receive status: {:?}", status);
 
             if status.is_empty() {
-                log::warn!("receive status empty");
+                log::debug!("receive status empty");
                 return None;
             }
 
@@ -412,10 +412,10 @@ impl RTL8139 {
                 break;
             }
 
-            log::info!("IRQ status={:?}", status);
+            log::debug!("IRQ status={:?}", status);
 
             if status.contains(IntFlags::RXOK) {
-                log::info!("rx ready");
+                log::debug!("rx ready");
                 if let Some(packet) = self.receive() {
                     received_packets.push(packet);
                 }
@@ -429,7 +429,7 @@ impl RTL8139 {
             }
 
             if status.contains(IntFlags::TXOK) {
-                log::info!("tx complete");
+                log::debug!("tx complete");
             }
 
             if status.contains(IntFlags::TXERR) {
@@ -450,11 +450,11 @@ impl RTL8139 {
             }
 
             if status.contains(IntFlags::RX_FIFO_OVERFLOW) {
-                log::info!("rx fifo overflow");
+                log::debug!("rx fifo overflow");
             }
 
             if status.contains(IntFlags::LENGTH_CHANGE) {
-                log::info!("cable length change");
+                log::debug!("cable length change");
             }
 
             if status.contains(IntFlags::SYSTEM_ERROR) {
@@ -471,7 +471,7 @@ impl RTL8139 {
                 r_isr.write(value);
                 value
             });
-            println!("V = {:?}", status);
+            log::debug!("V = {:?}", status);
         }
 
         received_packets

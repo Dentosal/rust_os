@@ -99,7 +99,7 @@ impl NetState {
 pub fn on_packet(packet: &[u8]) {
     let frame = ethernet::Frame::from_bytes(&packet);
 
-    println!(
+    log::trace!(
         "Received {:?} packet from {:?}",
         frame.header.ethertype, frame.header.src_mac
     );
@@ -107,17 +107,17 @@ pub fn on_packet(packet: &[u8]) {
     match frame.header.ethertype {
         EtherType::ARP => {
             let arp_packet = arp::Packet::from_bytes(&frame.payload);
-            println!("ARP: pckt {:?}", arp_packet);
+            log::trace!("ARP: pckt {:?}", arp_packet);
             arp_handler::handle_arp_packet(&frame, &arp_packet);
         },
         EtherType::Ipv4 => {
             let ip_packet = ipv4::Packet::from_bytes(&frame.payload);
-            println!("{:?}", ip_packet.header);
+            log::trace!("{:?}", ip_packet.header);
 
             match ip_packet.header.protocol {
                 IpProtocol::TCP => {
                     let tcp_segment = tcp::Segment::from_bytes(&ip_packet.payload);
-                    println!("{:?}", tcp_segment);
+                    log::trace!("{:?}", tcp_segment);
                     let mut tcp_handler = TCP_HANDLER.write();
                     tcp_handler.handle_packet(ip_packet.header, tcp_segment);
                 },
@@ -254,7 +254,6 @@ fn main() -> ! {
             one(get_mac) => get_mac.handle(|()| Ok(mac_addr)).unwrap(),
             one(received) => {
                 let packet = received.ack_receive().unwrap();
-                println!("RECV {}", packet.len());
                 on_packet(&packet);
             },
             one(dns_resolve) => {

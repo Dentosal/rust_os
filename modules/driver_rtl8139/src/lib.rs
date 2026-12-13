@@ -45,13 +45,13 @@ fn main() -> ! {
     // Inform serviced that we are running.
     libd7::service::register("driver_rtl8139", false);
 
-    println!("rtl Ready");
+    log::debug!("rtl Ready");
 
     loop {
         select! {
             one(irq) => {
                 let _: () = irq.receive().unwrap();
-                println!("rtl: IRQ NOTIFY");
+                log::debug!("rtl: IRQ NOTIFY");
                 let received_packets = device.notify_irq();
                 for packet in received_packets {
                     ipc::deliver("netd/received", &packet).unwrap();
@@ -60,7 +60,7 @@ fn main() -> ! {
             one(get_mac) => get_mac.handle(|()| Ok(device.mac_addr())).unwrap(),
             one(send) => {
                 let packet: Vec<u8> = send.receive().unwrap();
-                println!("rtl: SEND PKT");
+                log::debug!("rtl: SEND PKT");
                 device.send(&packet);
             }
         }

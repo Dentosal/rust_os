@@ -1,6 +1,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
+use core::time::Duration;
 
 use libd7::{
     ipc::{self, InternalSubscription, SubscriptionId},
@@ -13,6 +14,8 @@ use crate::{ports, NET_STATE};
 
 use super::new_socket_id;
 
+const SOCKET_BACKLOG: usize = 4096;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct TcpTime(pub time::Instant);
 impl tcp::state::UserTime for TcpTime {
@@ -21,6 +24,9 @@ impl tcp::state::UserTime for TcpTime {
     }
     fn add(&self, duration: time::Duration) -> Self {
         Self(self.0.checked_add(duration).unwrap())
+    }
+    fn duration_since(&self, earlier: TcpTime) -> Duration {
+        self.0.duration_since(earlier.0)
     }
 }
 
@@ -89,7 +95,7 @@ impl SocketData {
             seg.data,
         );
 
-        println!("send payload {:?}", payload);
+        log::trace!("send payload {:?}", payload);
 
         let ef = ethernet::Frame {
             header: ethernet::FrameHeader {
@@ -122,7 +128,7 @@ impl tcp::state::UserData for SocketData {
     }
 
     fn send(&mut self, to: SocketAddr, seg: tcp::state::SegmentMeta) {
-        println!("send {:?} to {:?}", seg, to);
+        log::trace!("send {:?} to {:?}", seg, to);
         match self.send_inner(to, seg) {
             Ok(()) => {},
             Err(err) => self.send_error = Some(err),
@@ -130,7 +136,7 @@ impl tcp::state::UserData for SocketData {
     }
 
     fn event(&mut self, cookie: tcp::state::Cookie, result: Result<(), tcp::state::Error>) {
-        log::debug!("Event {:?} result {:?}", cookie, result);
+        log::trace!("Event {:?} result {:?}", cookie, result);
         let (smode, reply_ctx) = self
             .events_suspended
             .remove(&cookie)
@@ -139,7 +145,7 @@ impl tcp::state::UserData for SocketData {
     }
 
     fn add_timeout(&mut self, _c: TcpTime) {
-        println!("TODO: add timeout"); // TODO
+        log::trace!("TODO: add timeout"); // TODO
     }
 }
 
@@ -163,14 +169,10 @@ impl Binding {
     }
 }
 
-fn new_user_handler() -> SocketHandler {
+fn random_topic_name() -> String {
     let bytes: [u8; 16] = random::crypto_arr();
     let v = u128::from_le_bytes(bytes);
-    let topic_name = format!("netd/tcp/socket/{}", v);
-
-    SocketHandler {
-        msg_subscription: ipc::Server::pipe(&topic_name).expect("IPC server creation failed"),
-    }
+    format!("netd/tcp/socket/{}", v)
 }
 
 pub struct TcpHandler {
@@ -188,9 +190,7 @@ impl TcpHandler {
     pub fn new_user_socket(&mut self, port: u16) -> Result<String, BindError> {
         let id = new_socket_id();
 
-        let bytes: [u8; 16] = random::crypto_arr();
-        let v = u128::from_le_bytes(bytes);
-        let topic_name = format!("netd/tcp/socket/{}", v);
+        let topic_name = random_topic_name();
 
         let local_port = if port != 0 {
             port
@@ -296,7 +296,7 @@ impl TcpHandler {
                 }
             }
 
-            log::debug!("User request {:?}", &request);
+            log::trace!("User request {:?}", &request);
 
             match request.clone() {
                 Request::Remove => {
@@ -304,14 +304,17 @@ impl TcpHandler {
                         .sockets
                         .remove(&socket_id)
                         .expect("Socket has been removed incorrectly");
-                    let _ = self.bindings.extract_if(|_, b| *b == socket_id);
+                    self.bindings.retain(|_, b| *b != socket_id);
                     let r = s.call_abort().map(|()| Reply::NoData).map_err(|e| e.into());
                     let _ = reply_ctx.reply(r); // Ignore client errors after remove
                     return false;
                 },
                 Request::Accept => {
+                    let topic_name = random_topic_name();
                     match socket.call_accept(|parent| SocketData {
-                        handler: new_user_handler(),
+                        handler: SocketHandler {
+                            msg_subscription: ipc::Server::pipe(&topic_name).expect("IPC server creation failed"),
+                        },
                         local_port: parent.user_data().local_port,
                         send_error: None,
                         events_suspended: HashMap::new(),
@@ -320,7 +323,7 @@ impl TcpHandler {
                         Ok((addr, socket)) => {
                             let new_id = new_socket_id();
                             accepted_new_socket = Some((new_id, socket));
-                            Ok(Reply::Accept { addr, id: new_id })
+                            Ok(Reply::Accept { addr, topic: topic_name })
                         },
                         Err(err) => Err(err),
                     }
@@ -329,7 +332,7 @@ impl TcpHandler {
                 Request::GetOption(_option_key) => todo!("GetOption"),
                 Request::SetOption(_option) => todo!("SetOption"),
                 Request::Connect { to } => socket.call_connect(to).map(|()| Reply::NoData),
-                Request::Listen { backlog } => socket.call_listen(backlog).map(|()| Reply::NoData),
+                Request::Listen => socket.call_listen(SOCKET_BACKLOG).map(|()| Reply::NoData),
                 Request::Shutdown => socket.call_shutdown().map(|()| Reply::NoData),
                 Request::Close => socket.call_close().map(|()| Reply::NoData),
                 Request::Abort => socket.call_abort().map(|()| Reply::NoData),
@@ -359,7 +362,7 @@ impl TcpHandler {
             self.sockets.insert(new_id, socket.into());
         }
 
-        log::debug!("TCP USER REPLY {:?}", reply);
+        log::trace!("TCP USER REPLY {:?}", reply);
 
         let socket = self
             .handler_for(socket_id)

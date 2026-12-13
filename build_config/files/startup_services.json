@@ -21,6 +21,13 @@
         "executable": "driver_pci"
     },
     {
+        "name": "driver_ata_pio",
+        "description": "ATA PIO driver",
+        "requires": [],
+        "from_initrd": true,
+        "executable": "driver_ata_pio"
+    },
+    {
         "name": "consoled",
         "description": "Text GUI on VGA console",
         "requires": ["driver_ps2"],
@@ -35,11 +42,25 @@
         "executable": "syslogd"
     },
     {
+        "name": "fatfsd",
+        "description": "FatFS daemon",
+        "requires": ["driver_ata_pio"],
+        "from_initrd": true,
+        "executable": "fatfsd"
+    },
+    {
         "name": "netd",
         "description": "Network daemon",
         "requires": [],
         "from_initrd": true,
         "executable": "netd"
+    },
+    {
+        "name": "rshd",
+        "description": "Remote shell daemon",
+        "requires": ["netd"],
+        "from_initrd": true,
+        "executable": "rshd"
     },
     {
         "name": "example",

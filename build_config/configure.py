@@ -93,6 +93,7 @@ class files:
     KERNEL_ORIGINAL = ROOT_DIR / "build/kernel_original.elf"
     KERNEL_STRIPPED = ROOT_DIR / "build/kernel_stripped.elf"
     DISK_IMG = ROOT_DIR / "build/disk.img"
+    DATA_DISK_IMG = ROOT_DIR / "build/data_disk.img"
 
 
 def cmd_nasm(format: str, output: Path, inputs: List[Path]) -> Command:
@@ -203,6 +204,24 @@ with open(ROOT_DIR / "build_config/initrd_files.txt") as f:
             l, r = line.split("=")
             initrd_files[l] = r
 
+# Read data disk file list
+with open(ROOT_DIR / "build_config/data_files.txt") as f:
+    data_files = {}
+    data_files_folders = []
+    for line in f:
+        line = line.split("#", 1)[0].strip()
+        if line:
+            assert line.count("=") == 1, f"Invalid line {line !r}"
+            l, r = line.split("=")
+            data_files[l] = r
+            # Folders, recursively
+            for i, c in enumerate(l):
+                if c == "/":
+                    data_files_folders.append(l[:i])
+    data_files_folders = list(set(data_files_folders)) # dedup
+    data_files_folders.sort(key=lambda p: p.split("/"))
+
+
 
 (ROOT_DIR / "build").mkdir(exist_ok=True)
 with open(OUTPUT_FILE, "w") as f:
@@ -256,6 +275,22 @@ with open(OUTPUT_FILE, "w") as f:
                 ROOT_DIR / "libs/d7initrd/target/debug/mkimg",
             ]
             + [Path(v) for v in initrd_files.values()]
+        )
+    )
+
+    w.command(
+        Rule(
+            "create_data_disk",
+            description="Create a data disk image and copy files to it",
+            command=[
+                f"rm -f {files.DATA_DISK_IMG}",
+                f"mkfs.fat -C -F 32 -n DATADISK {files.DATA_DISK_IMG} 1048576"
+            ]
+                + [f"mmd -i {files.DATA_DISK_IMG} ::/{f}" for f in data_files_folders]
+                + [f"mcopy -i {files.DATA_DISK_IMG} -so {r.strip()} ::/{l.strip()}" for l, r in data_files.items()],
+            outputs=[files.DATA_DISK_IMG],
+        ).extend_to_command(
+            inputs=[Path(v) for v in data_files.values()]
         )
     )
 
@@ -433,4 +468,4 @@ with open(OUTPUT_FILE, "w") as f:
         ).extend_to_command(inputs=[files.KERNEL_STRIPPED])
     )
 
-    w.default(["pseudo-imgsize", "build/disk.img"])
+    w.default(["pseudo-imgsize", "build/disk.img", "build/data_disk.img"])

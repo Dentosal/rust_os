@@ -24,8 +24,6 @@ fn main() -> u64 {
     service::wait_for_one("netd");
     println!("Wait for netd <");
 
-    syscall::sched_sleep_ns(2_000_000_000).unwrap();
-
     if let Err(err) = main_inner() {
         println!("Error: {:?}", err);
         return 1;

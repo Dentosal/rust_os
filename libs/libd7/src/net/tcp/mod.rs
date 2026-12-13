@@ -5,7 +5,7 @@ use d7net::{Ipv4Addr, SocketAddr};
 use crate::{
     ipc,
     net::{NetworkError, ToSocketAddrs},
-    syscall::{SyscallErrorCode, SyscallResult},
+    syscall::{SyscallErrorCode},
 };
 
 pub mod socket_ipc_protocol;
@@ -137,6 +137,8 @@ impl Listener {
     /// Use `port = 0` to auto-assign a free port.
     pub fn bind(addr: SocketAddr) -> Result<Self, Error> {
         let inner = SocketInner::new(addr)?;
+        let r = inner.request(proto::Request::Listen)?;
+        assert!(r == proto::Reply::NoData, "Invalid reply variant");
         Ok(Self { inner })
     }
 
@@ -144,8 +146,16 @@ impl Listener {
     ///
     /// This function will block the calling thread until a new TCP connection is established.
     /// When established, the corresponding Stream and the remote peer's address will be returned.
-    pub fn accept(&self, _addr: SocketAddr) -> SyscallResult<(Stream, SocketAddr)> {
-        todo!("TCP Listening sockets are not supported yet");
+    pub fn accept(&self) -> Result<(Stream, SocketAddr), Error> {
+        let r = self.inner.request(proto::Request::Accept)?;
+        match r {
+            proto::Reply::Accept { addr, topic } => {
+                Ok((Stream {
+                    inner: SocketInner { topic }
+                }, addr))
+            },
+            _ => panic!("Invalid reply variant")
+        }
     }
 
     pub fn state(&self) -> Result<d7net::tcp::state::ConnectionState, Error> {

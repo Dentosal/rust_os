@@ -16,6 +16,7 @@ mod allocator;
 
 // pub mod console;
 pub mod env;
+pub mod fs;
 pub mod ipc;
 pub mod net;
 pub mod process;
@@ -39,11 +40,11 @@ extern "Rust" {
     fn main() -> u64;
 }
 
-use log::{Level, LevelFilter, Metadata, Record};
+use log::{Level, Metadata, Record};
 
 struct SimpleLogger;
 
-const LOG_LEVEL: Level = Level::Debug;
+const LOG_LEVEL: Level = Level::Info;
 
 impl log::Log for SimpleLogger {
     fn enabled(&self, metadata: &Metadata) -> bool {
@@ -72,7 +73,6 @@ static LOGGER: SimpleLogger = SimpleLogger;
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() {
     log::set_logger(&LOGGER)
-        .map(|()| log::set_max_level(LevelFilter::Trace))
         .expect("Logger error");
 
     let return_code = unsafe { main() };

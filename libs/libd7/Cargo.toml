@@ -16,6 +16,9 @@ spin = "0.9"
 pinecone = "0.2"
 log = "0.4"
 
+[dependencies.bitflags]
+version = "2"
+features = ["serde"]
 
 [dependencies.auto_enums]
 version = "0.7"

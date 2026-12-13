@@ -1,7 +1,8 @@
 use alloc::vec::Vec;
+use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
-use crate::net::{NetworkError, SocketId};
+use crate::net::{NetworkError};
 use d7net::{tcp, SocketAddr};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -30,9 +31,7 @@ pub enum Request {
     Connect {
         to: SocketAddr,
     },
-    Listen {
-        backlog: usize,
-    },
+    Listen,
     Accept,
     Shutdown,
     Close,
@@ -50,7 +49,7 @@ pub enum Reply {
     State(tcp::state::ConnectionState),
     Option(Option),
     Recv(Vec<u8>),
-    Accept { addr: SocketAddr, id: SocketId },
+    Accept { addr: SocketAddr, topic: String },
     NoData,
 }
 

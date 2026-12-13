@@ -8,7 +8,9 @@ p_commoncode=build/process_common.bin
 serviced=build/modules/daemon_service.elf
 syslogd=build/modules/daemon_syslog.elf
 consoled=build/modules/daemon_console.elf
+fatfsd=build/modules/daemon_fatfs.elf
 netd=build/modules/daemon_net.elf
+rshd=build/modules/daemon_remote_shell.elf
 
 # Drivers
 driver_ata_pio=build/modules/driver_ata_pio.elf

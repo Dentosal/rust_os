@@ -59,11 +59,10 @@ impl fatfs::Read for DiskCursor {
         let mut i = 0;
         while i < buf.len() {
             let data = self.disk.read(self.sector);
-            let end = (i + data.len()).min(buf.len());
-            let len = end - i;
-            buf[i..end].copy_from_slice(&data[self.offset..self.offset + len]);
+            let len = (data.len() - self.offset).min(buf.len() - i);
+            buf[i..i + len].copy_from_slice(&data[self.offset..self.offset + len]);
             i += len;
-            self.move_cursor(i);
+            self.move_cursor(len);
         }
         Ok(i)
     }

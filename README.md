@@ -45,34 +45,38 @@ Feel free to submit issues on GitHub if you find any bugs.
 
 # Compiling and Running
 
-The project is using Vagrant to virtualize the building environment. While being a little slower, this means that building the system on any supported platform should Just Work™. If you have a Unix-like system, install Qemu and
+Install deps:
 
+#### Mac
 ```bash
-git clone https://github.com/Dentosal/rust_os.git && cd rust_os && ./autobuild.sh -ug
+brew install dosfstools mtools
+# see the linux section below for the rest...
 ```
 
-Sometimes shared folder feature will not work, and you get an error message about missing `/vagrant` etc. In that case installing vbguest plugin should help:
+#### Linux
 
 ```bash
-vagrant plugin install vagrant-vbguest
+sudo apt-get install python3.7 python3.7-dev python3-pip git nasm ninja-build texinfo flex bison python-dev ncurses-dev cmake libssl-dev rustup dosfstools mtools -y
+sudo python3.7 -m pip install --upgrade pip
+sudo python3.7 -m pip install requests toml natsort
+rustup component add rust-src
+rustup component add rustfmt
+git clone https://github.com/Dentosal/constcodegen.git /tmp/constcodegen || true
+cd /tmp/constcodegen
+git pull
+PYTHON_SYS_EXECUTABLE=python3.7 cargo install --path . --force
+cd -
 ```
 
+Compile and run:
 
-If you don't have a Unix-like system, then you should probably get one, they are pretty awesome compared to old DOS systems or [Dentosal/rust_os](https://github.com/Dentosal/rust_os/). However, building on WSL is also possible. Just install the required tools (see [Vagrantfile](Vagrantfile)), and the run `./autobuild.sh -n`
+```bash
+git clone https://github.com/Dentosal/rust_os.git && cd rust_os && ./autobuild.sh
+```
 
-## Dependencies
+If you don't have a Unix-like system, then you should probably get one, they are pretty awesome compared to old DOS systems or [Dentosal/rust_os](https://github.com/Dentosal/rust_os/). However, building on WSL is also possible.
 
-Building with default automated build system required that Vagrant is installed. I use VirtualBox as my Vagrant provider, but [other providers](https://www.vagrantup.com/docs/providers/) should work as well.
-
-Vagrant isn't actually required: on systems with apt, like Debian or Ubuntu, it should be reasonably easy to just install the dependencies by hand. The install script can be found from `Vagrantfile`.
-
-You will also need a virtual machine. Qemu is suggested, but Bochs should work as well. VirtualBox can also be used, but the project isn't actively tested with it. Moreover, you must run it yourself.
-
-## Actually running
-
-With Qemu and Vagrant installed, run `./autobuild.sh -ug`. With Bochs: `./autobuild.sh -ugb`. To use VirtualBox, run `./autobuild.sh -ugv`.
-
-## Local development without Vagrant
+## Local development
 
 ```bash
 cargo fmt && ./autobuild.sh

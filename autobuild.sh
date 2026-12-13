@@ -103,7 +103,8 @@ else
     # -cpu qemu64,+invtsc,+rdtscp,+tsc-deadline
     flags="-cpu max -smp 4 -m 4G -no-reboot -no-shutdown"
     flags="$flags -drive file=build/disk.img,format=raw,if=ide"
-    flags="$flags -nic user,model=rtl8139,hostfwd=tcp::5555-:22"
+    flags="$flags -drive file=build/data_disk.img,format=raw,if=ide"
+    flags="$flags -nic user,model=rtl8139,hostfwd=tcp::5555-:80"
     flags="$flags -monitor stdio -serial file:$serial"
 
     if [ $flag_debug -eq 1 ]

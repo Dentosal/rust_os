@@ -1,9 +1,9 @@
-use alloc::vec::Vec;
 use alloc::string::String;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
-use crate::net::{NetworkError};
-use d7net::{tcp, SocketAddr};
+use crate::net::NetworkError;
+use d7net::{SocketAddr, tcp};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Bind(pub SocketAddr);

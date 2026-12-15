@@ -59,7 +59,8 @@ pub fn rename(from: &str, to: &str) -> Result<(), Error> {
 }
 
 pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, Error> {
-    let proto::Reply::DirEntries(entries) = fs_request(proto::Request::ReadDir(path.into()))? else {
+    let proto::Reply::DirEntries(entries) = fs_request(proto::Request::ReadDir(path.into()))?
+    else {
         unreachable!("Invalid reply variant");
     };
     Ok(entries)

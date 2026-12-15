@@ -17,6 +17,7 @@ mod allocator;
 pub mod bootstrap;
 
 // pub mod console;
+pub mod capability;
 pub mod env;
 pub mod fs;
 pub mod ipc;
@@ -25,7 +26,6 @@ pub mod process;
 pub mod random;
 pub mod syscall;
 pub mod time;
-pub mod capability;
 
 use core::alloc::Layout;
 use core::arch::asm;

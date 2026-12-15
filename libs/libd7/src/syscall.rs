@@ -10,7 +10,8 @@ pub use d7abi::{MemoryProtectionFlags, SyscallErrorCode};
 use super::{
     capability::{Capability, RawCapability},
     ipc::{
-        MAX_CAPABILITIES_PER_SELECT, MAX_CAPABILITIES_PER_SEND, Receiver, SendCapability, Sender,
+        MAX_BYTES_PER_SEND, MAX_CAPABILITIES_PER_SELECT, MAX_CAPABILITIES_PER_SEND, Receiver,
+        SendCapability, Sender,
     },
     process::Process,
 };
@@ -126,22 +127,22 @@ pub fn sched_sleep_ns(ns: u64) -> SyscallResult<()> {
 }
 
 /// Create a new IPC channel pair
-pub fn ipc_make_channel() -> SyscallResult<(Sender, Receiver)> {
+pub fn ipc_make_mailbox() -> SyscallResult<(Sender, Receiver)> {
     unsafe {
-        let slot: u64 = syscall!(SyscallNumber::ipc_make_channel)?.0;
+        let slot: u64 = syscall!(SyscallNumber::ipc_make_mailbox)?.0;
         let slot: u32 = slot.try_into().expect("Invalid capability slot");
         Ok((
-            Sender::from_cap_slot(slot),
-            Receiver::from_cap_slot(slot.strict_add(1)),
+            Sender::from_cap_slot(slot.strict_add(1)),
+            Receiver::from_cap_slot(slot),
         ))
     }
 }
 
 /// Send a message without capabilities
-pub fn ipc_send_nocaps(to: &Sender, selector: u64, blocking: bool) -> SyscallResult<()> {
+pub fn ipc_send_nocaps(to: &Sender, data: &[u8], blocking: bool) -> SyscallResult<()> {
     ipc_send(
         to,
-        selector,
+        data,
         &[] as &[(SendCapability, &RawCapability)],
         blocking,
     )
@@ -150,8 +151,9 @@ pub fn ipc_send_nocaps(to: &Sender, selector: u64, blocking: bool) -> SyscallRes
 /// Send a message and possibly capabilities
 /// Atomic capability transfer
 pub fn ipc_send(
-    to: &Sender, selector: u64, capabilities: &[(SendCapability, &impl Capability)], blocking: bool,
+    to: &Sender, data: &[u8], capabilities: &[(SendCapability, &impl Capability)], blocking: bool,
 ) -> SyscallResult<()> {
+    assert!(data.len() <= MAX_BYTES_PER_SEND);
     assert!(capabilities.len() <= MAX_CAPABILITIES_PER_SEND);
     let mut caps = [u64::MAX; MAX_CAPABILITIES_PER_SEND]; // Invalid slot as placeholder
     for (i, (send, cap)) in capabilities.iter().enumerate() {
@@ -161,32 +163,47 @@ pub fn ipc_send(
                 SendCapability::Copy => 1,
             } << 32);
     }
-    let flags = (capabilities.len() as u64) | ((blocking as u64) << 63);
+    let packed =
+        (data.len() as u64) | ((capabilities.len() as u64) << 32) | ((blocking as u64) << 63);
     unsafe {
         syscall!(
             SyscallNumber::ipc_send;
             to.cap_slot()  as u64,
-            flags,
-            selector,
+            packed,
+            data.as_ptr() as u64,
             caps.as_ptr() as u64
         )
         .map(|_| ())
     }
 }
 
-/// Receive a message (blocking)
+/// Receive a message (blocking).
+/// Returns the number of data bytes and capabilities received. The kernel
+/// initializes that many items at the start of `data` and `capabilities`.
+///
+/// If the message doesn't fit into `data`, returns `ipc_buffer_too_small`
+/// and leaves the message in the queue. A buffer of `MAX_BYTES_PER_SEND`
+/// bytes always fits.
 pub fn ipc_receive(
-    receiver: &Receiver, capabilities: &mut [MaybeUninit<RawCapability>; MAX_CAPABILITIES_PER_SEND],
-) -> SyscallResult<(u64, usize)> {
-    let mut r_num_received: u64 = 0;
+    receiver: &Receiver, data: &mut [u8],
+    capabilities: &mut [MaybeUninit<RawCapability>; MAX_CAPABILITIES_PER_SEND],
+) -> SyscallResult<(usize, usize, u64)> {
     unsafe {
-        let selector = syscall!(
+        let packed = syscall!(
             SyscallNumber::ipc_receive;
             receiver.cap_slot() as u64,
-            (&mut r_num_received) as *mut u64 as u64,
-            capabilities.as_ptr() as u64
+            data.as_mut_ptr() as u64,
+            data.len() as u64,
+            capabilities.as_mut_ptr() as u64
         )?.0;
-        Ok((selector, r_num_received as usize))
+        let data_len = packed as u32 as usize;
+        let caps_len = (packed >> 32) as usize;
+        assert!(data_len <= data.len(), "Kernel returned too much data");
+        assert!(
+            caps_len <= MAX_CAPABILITIES_PER_SEND,
+            "Kernel returned too many capabilities"
+        );
+        Ok((data_len, caps_len, badge))
     }
 }
 
@@ -299,46 +316,64 @@ pub unsafe fn dma_free(phys_addr: PhysAddr, len: u64) -> SyscallResult<()> {
     Ok(())
 }
 
-/// Request a virtual memory area to be backed with some physical memory
-///
-/// # Safety
-///
-/// Can be used to confuse the memory allocator, and usually
-/// should not be used outside of this library.
-///
-/// TODO: this should probably return the size allocated, as it'll be rounded up to pages or something?
-///
-/// The area must not be mapped yet. Returns a capability to the new memory region.
-pub unsafe fn mem_alloc(
-    virt_addr: VirtAddr, len: usize, flags: MemoryProtectionFlags,
-) -> SyscallResult<RawCapability> {
+/// Delete a capability. For memory capabilities, this also
+/// unmaps all mappings made through it.
+pub fn cap_delete(cap: impl Capability) -> SyscallResult<()> {
+    unsafe {
+        syscall!(SyscallNumber::cap_delete; cap.cap_slot() as u64)?;
+    }
+    Ok(())
+}
+
+/// Allocate a memory region of `len` bytes, without mapping it.
+/// `len` must be a multiple of the page size.
+/// The memory is freed once no capabilities or mappings to it remain, in any process.
+pub fn mem_alloc(len: usize) -> SyscallResult<RawCapability> {
     if len == 0 {
         panic!("Cannot mem_alloc an empty region");
     }
 
-    let slot = syscall!(
-        SyscallNumber::mem_alloc;
-        len as u64,
-        virt_addr.as_u64(),
-        flags.bits() as u64
-    )?.0;
-    Ok(RawCapability::from_cap_slot(
-        slot.try_into().expect("Invalid capability slot"),
-    ))
+    unsafe {
+        let slot = syscall!(SyscallNumber::mem_alloc; len as u64)?.0;
+        Ok(RawCapability::from_cap_slot(
+            slot.try_into().expect("Invalid capability slot"),
+        ))
+    }
 }
 
-/// Unmap a memory region from this process, and delete the capability.
-/// The physical memory is freed once no capabilities or mappings to it remain,
-/// in any process.
+/// Map a whole memory region to `virt_addr`. The area must be page-aligned,
+/// inside the dynamic memory range, and not mapped yet.
+/// The same capability can be mapped multiple times.
+///
+/// Moving or deleting the capability unmaps all of its mappings.
 ///
 /// # Safety
 ///
 /// Can be used to confuse the memory allocator, and usually
 /// should not be used outside of this library.
-pub unsafe fn mem_dealloc(memory: RawCapability) -> SyscallResult<()> {
-    syscall!(
-        SyscallNumber::mem_dealloc;
-        memory.cap_slot() as u64
-    )?;
+pub unsafe fn mem_map(
+    memory: &impl Capability, virt_addr: VirtAddr, flags: MemoryProtectionFlags,
+) -> SyscallResult<()> {
+    unsafe {
+        syscall!(
+            SyscallNumber::mem_map;
+            memory.cap_slot() as u64,
+            virt_addr.as_u64(),
+            flags.bits() as u64
+        )?;
+    }
+    Ok(())
+}
+
+/// Unmap all mappings made through this memory capability.
+/// The capability itself is kept.
+///
+/// # Safety
+///
+/// Any references to the unmapped memory become dangling.
+pub unsafe fn mem_unmap(memory: &impl Capability) -> SyscallResult<()> {
+    unsafe {
+        syscall!(SyscallNumber::mem_unmap; memory.cap_slot() as u64)?;
+    }
     Ok(())
 }

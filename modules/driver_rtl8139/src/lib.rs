@@ -1,5 +1,4 @@
 #![no_std]
-
 #![allow(unused_imports, dead_code)]
 #![deny(unused_must_use)]
 

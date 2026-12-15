@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::process::{ProcessId, ProcessResult};
 
+pub mod init;
 pub mod keyboard;
 pub mod service;
 

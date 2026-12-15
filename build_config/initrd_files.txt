@@ -4,8 +4,10 @@ README.md=README.md
 # Kernel files
 p_commoncode=build/process_common.bin
 
-# Services
+# Init process
 init=build/modules/init.elf
+
+# Services
 serviced=build/modules/daemon_service.elf
 # syslogd=build/modules/daemon_syslog.elf
 # consoled=build/modules/daemon_console.elf

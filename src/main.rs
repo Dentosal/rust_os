@@ -62,6 +62,8 @@ mod syscall;
 mod syslog;
 mod time;
 
+use d7abi::ipc::protocol::init::InitBootstrap;
+
 use crate::{capability::Object, ipc::Message};
 
 use self::multitasking::SCHEDULER;
@@ -118,18 +120,16 @@ pub extern "C" fn rust_main() -> ! {
         else {
             panic!("Unexpected bootstrap capability Object type");
         };
+
         mailbox
             .lock()
             .push_reliable(Message {
-                selector: initrd_info.start_addr.as_u64(),
-                payload: vec![],
-            })
-            .expect("Mailbox full, how?");
-        mailbox
-            .lock()
-            .push_reliable(Message {
-                selector: initrd_info.total_size,
-                payload: vec![],
+                data: pinecone::to_vec(&InitBootstrap {
+                    initrd_start: initrd_info.start_addr,
+                    initrd_size: initrd_info.total_size,
+                })
+                .unwrap(),
+                capabilities: vec![],
             })
             .expect("Mailbox full, how?");
     }

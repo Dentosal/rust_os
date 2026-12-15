@@ -2,7 +2,6 @@
 //! and then reponds to device queries
 
 #![no_std]
-
 #![deny(unused_must_use)]
 
 #[macro_use]

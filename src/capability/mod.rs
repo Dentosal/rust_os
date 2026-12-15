@@ -42,7 +42,12 @@ pub enum Object {
     /// IPC channel receiver
     Receiver(Arc<Mutex<Mailbox>>),
     /// IPC channel sender
-    Sender(Weak<Mutex<Mailbox>>),
+    Sender {
+        /// Target mailbox. Held using Weak so sender doesn't keep mailbox alive.
+        target: Weak<Mutex<Mailbox>>,
+        /// Badge is given by the creator of this Sender.
+        badge: u64,
+    },
 }
 
 bitflags::bitflags! {

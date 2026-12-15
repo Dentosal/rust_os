@@ -40,6 +40,15 @@ impl<T> EventQueue<T> {
         self.queue.pop_front()
     }
 
+    /// Either peeks the first entry, or gets and event until which to block
+    pub fn front_or_event(&mut self) -> Result<&T, ExplicitEventId> {
+        if self.queue.is_empty() {
+            Err(self.get_event())
+        } else {
+            Ok(self.queue.front().unwrap())
+        }
+    }
+
     /// Either gets an entry, or gets and event until which to block
     pub fn pop_or_event(&mut self) -> Result<T, ExplicitEventId> {
         self.queue.pop_front().ok_or_else(|| self.get_event())

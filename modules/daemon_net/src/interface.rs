@@ -78,7 +78,9 @@ impl Interface {
 
     /// Sends out arp probe for the current router IP
     pub fn arp_router(&mut self) {
-        let Some(src_ip) = self.settings.ipv4 else {return;};
+        let Some(src_ip) = self.settings.ipv4 else {
+            return;
+        };
 
         for router_ip in &self.settings.routers {
             log::debug!("ARP-lookup for router {}", router_ip);

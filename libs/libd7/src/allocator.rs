@@ -1,7 +1,7 @@
 use core::alloc::{AllocError, Allocator, GlobalAlloc, Layout};
 use core::ptr::NonNull;
 
-use crate::syscall::mem_alloc;
+use crate::syscall::{cap_delete, mem_alloc, mem_map};
 
 use d7abi::MemoryProtectionFlags;
 use d7abi::PROCESS_DYNAMIC_MEMORY;
@@ -87,15 +87,20 @@ unsafe impl<'a> Allocator for Locked<BlockAllocator> {
             // TODO: do not hardcode page size here, but instead improve
             // the memory management syscalls
             let alloc_size = required_bytes.next_multiple_of(0x20_0000);
-            unsafe {
-                mem_alloc(
+            let memory = mem_alloc(alloc_size as usize).map_err(|_| AllocError)?;
+            let mapped = unsafe {
+                mem_map(
+                    &memory,
                     ba.waterline,
-                    alloc_size as usize,
                     MemoryProtectionFlags::READ | MemoryProtectionFlags::WRITE,
                 )
-                .map_err(|_| AllocError)?;
-                // The heap is never freed, so the capability isn't needed
+            };
+            if mapped.is_err() {
+                let _ = cap_delete(memory);
+                return Err(AllocError);
             }
+            // The heap is never freed. The capability must be kept, as deleting
+            // it would unmap the memory, so it's intentionally never used again.
             ba.waterline += alloc_size;
             ba.capacity_bytes += alloc_size;
 

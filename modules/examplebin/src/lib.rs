@@ -1,5 +1,4 @@
 #![no_std]
-
 #![deny(unused_must_use)]
 
 #[macro_use]
@@ -10,10 +9,7 @@ use alloc::vec::Vec;
 #[macro_use]
 extern crate libd7;
 
-use libd7::{
-    net::tcp,
-    syscall,
-};
+use libd7::{net::tcp, syscall};
 
 #[unsafe(no_mangle)]
 fn main() -> u64 {
@@ -44,7 +40,10 @@ fn main_inner() -> Result<(), tcp::Error> {
     println!("Shutdown");
     socket.shutdown()?;
 
-    println!("reply {}", core::str::from_utf8(&fetched).expect("Invalid utf-8"));
+    println!(
+        "reply {}",
+        core::str::from_utf8(&fetched).expect("Invalid utf-8")
+    );
     socket.close()?;
 
     Ok(())

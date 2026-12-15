@@ -45,6 +45,17 @@ impl Mailbox {
     pub fn pop_or_event(&mut self) -> Result<Message, ExplicitEventId> {
         self.queue.pop_or_event()
     }
+
+    /// Peek the next message, or get an event to block on until there is one
+    #[must_use]
+    pub fn front_or_event(&mut self) -> Result<&Message, ExplicitEventId> {
+        self.queue.front_or_event()
+    }
+
+    /// Remove the next message, if any
+    pub fn pop(&mut self) -> Option<Message> {
+        self.queue.pop()
+    }
 }
 
 #[derive(Debug)]

@@ -5,7 +5,7 @@ use d7net::{Ipv4Addr, SocketAddr};
 use crate::{
     ipc,
     net::{NetworkError, ToSocketAddrs},
-    syscall::{SyscallErrorCode},
+    syscall::SyscallErrorCode,
 };
 
 pub mod socket_ipc_protocol;
@@ -151,12 +151,13 @@ impl Listener {
     pub fn accept(&self) -> Result<(Stream, SocketAddr), Error> {
         let r = self.inner.request(proto::Request::Accept)?;
         match r {
-            proto::Reply::Accept { addr, topic } => {
-                Ok((Stream {
-                    inner: SocketInner { topic }
-                }, addr))
-            },
-            _ => panic!("Invalid reply variant")
+            proto::Reply::Accept { addr, topic } => Ok((
+                Stream {
+                    inner: SocketInner { topic },
+                },
+                addr,
+            )),
+            _ => panic!("Invalid reply variant"),
         }
     }
 

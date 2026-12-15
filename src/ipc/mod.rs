@@ -18,8 +18,8 @@ pub struct TriggerEvent(pub ExplicitEventId);
 
 #[derive(Debug)]
 pub struct Message {
-    /// Arbitrary data by the clients
-    pub selector: u64,
-    /// Payload object
-    pub payload: Vec<Capability>,
+    /// Arbitrary data from the sender, at most `MAX_BYTES_PER_SEND` bytes
+    pub data: Vec<u8>,
+    /// Transferred capabilities, at most `MAX_CAPABILITIES_PER_SEND`
+    pub capabilities: Vec<Capability>,
 }

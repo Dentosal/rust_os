@@ -1,5 +1,4 @@
 #![no_std]
-
 #![deny(unused_must_use)]
 
 extern crate alloc;

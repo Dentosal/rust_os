@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use libd7::net::d7net::*;
 use libd7::{ipc, random};
 
-use crate::{ports, NET_STATE};
+use crate::{NET_STATE, ports};
 
 /// TODO: make configurable
 const DEFAULT_NAMESERVERS: &[Ipv4Addr] = &[Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(1, 0, 0, 1)];
@@ -32,7 +32,9 @@ impl DnsResolver {
             Ok(reply) => {
                 // Resolve user requests
                 self.pending_requests
-                    .extract_if(.., |(req_id, q, _)| (*req_id, &*q) == (reply.req_id, &reply.query))
+                    .extract_if(.., |(req_id, q, _)| {
+                        (*req_id, &*q) == (reply.req_id, &reply.query)
+                    })
                     .for_each(|(_, _, rctx)| {
                         let _ = rctx.reply(
                             reply
@@ -77,13 +79,8 @@ fn try_send(dst_ip: Ipv4Addr, payload: Vec<u8>) -> Result<(), SendError> {
         (*router_mac, intf.mac_addr, ip_addr)
     };
 
-    let udp_payload = builder::ipv4_udp::Builder::new(
-        src_ip,
-        dst_ip,
-        ports::FIXED_DNS_CLIENT,
-        53,
-        payload,
-    );
+    let udp_payload =
+        builder::ipv4_udp::Builder::new(src_ip, dst_ip, ports::FIXED_DNS_CLIENT, 53, payload);
 
     let ef = ethernet::Frame {
         header: ethernet::FrameHeader {

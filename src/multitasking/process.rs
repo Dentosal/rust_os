@@ -15,6 +15,7 @@ pub use d7abi::process::{Error, ProcessId, ProcessResult};
 
 use crate::capability::{Capability, CapabilitySlot, MemoryPermissions, Object, Permissions};
 use crate::ipc::{Mailbox, Message};
+use crate::memory::constants::{PROCESS_DYNAMIC_MEMORY, PROCESS_DYNAMIC_MEMORY_END};
 use crate::memory::paging::{PAGE_MAP, PageMap};
 use crate::memory::phys::OutOfMemory;
 use crate::memory::process_common_code as pcc;
@@ -51,7 +52,8 @@ pub struct ProcessSwitchInfo {
     pub pid: ProcessId,
 }
 
-/// A memory capability region mapped to a contiguous virtual address range
+/// A memory region mapped to a contiguous virtual address range.
+/// Holds its own reference to the region, so the pages stay allocated while mapped.
 #[derive(Debug)]
 struct MemoryMapping {
     start: VirtAddr,
@@ -76,11 +78,10 @@ pub struct Process {
     pub capabilities: HashMap<CapabilitySlot, Capability>,
     /// Process-local capability index (locally unique)
     pub next_capability_id: CapabilitySlot,
-    /// Memory regions mapped into the address space by `mem_alloc`.
-    /// Each mapping holds its own reference to the region, so the pages
-    /// cannot be freed while they are still mapped, even if the capability
-    /// has been moved to another process or deleted.
-    memory_mappings: Vec<MemoryMapping>,
+    /// Memory regions mapped into the address space, by the capability slot
+    /// they were mapped through. A slot can be mapped multiple times.
+    /// Removing the capability (moving, deleting) unmaps all of its mappings.
+    memory_mappings: HashMap<CapabilitySlot, Vec<MemoryMapping>>,
     /// Pending system call for repeating IO operations after waking up
     pub repeat_syscall: bool,
     /// Elf image RAII guard
@@ -235,20 +236,38 @@ impl Process {
         }
     }
 
-    /// Allocate a new memory region and map it to the given area,
-    /// which must not have anything mapped in it yet.
-    /// Returns the capability slot of the new region.
-    pub fn memory_alloc(
-        &mut self, area_ptr: VirtAddr, size: usize, flags: MemoryProtectionFlags,
-    ) -> Result<CapabilitySlot, SyscallErrorCode> {
-        if area_ptr.as_u64() % PAGE_SIZE_BYTES != 0 {
-            log::warn!(
-                "Memory allocation failed: incorrect area aligment {:x}",
-                area_ptr.as_u64()
-            );
-            return Err(SyscallErrorCode::mmap_incorrect_alignment);
-        }
+    /// Remove a capability from this process.
+    /// For memory capabilities, also unmaps all mappings made through the slot.
+    /// This must be used instead of removing from `capabilities` directly.
+    pub fn remove_capability(&mut self, slot: CapabilitySlot) -> Option<Capability> {
+        self.unmap_slot(slot);
+        self.capabilities.remove(&slot)
+    }
 
+    /// Unmap all mappings made through the given slot
+    fn unmap_slot(&mut self, slot: CapabilitySlot) {
+        let Some(mappings) = self.memory_mappings.remove(&slot) else {
+            return;
+        };
+
+        let proc_pt_vaddr = phys_to_virt(self.page_table.phys_addr);
+        for mapping in mappings {
+            for i in 0..mapping.pages.len() {
+                let page =
+                    Page::from_start_address(mapping.start + (i as u64) * PAGE_SIZE_BYTES).unwrap();
+                // No TLB flush needed: CR3 is reloaded when returning to the process.
+                // TODO: TLB shootdown once processes can run on multiple cores at once
+                unsafe {
+                    self.page_table.unmap(proc_pt_vaddr, page).ignore();
+                }
+            }
+            // Dropping the mapping releases its reference to the pages
+        }
+    }
+
+    /// Allocate a new memory region, without mapping it.
+    /// Returns the capability slot of the new region.
+    pub fn memory_alloc(&mut self, size: usize) -> Result<CapabilitySlot, SyscallErrorCode> {
         if size == 0 || size as u64 % PAGE_SIZE_BYTES != 0 {
             log::warn!(
                 "Memory allocation failed: incorrect size aligment {:x}",
@@ -259,40 +278,105 @@ impl Process {
 
         let size_pages = size / (PAGE_SIZE_BYTES as usize);
 
-        let mut pt_flags = Flags::PRESENT;
-        if !flags.contains(MemoryProtectionFlags::READ) {
-            // TODO: unreadable mappings?
-            return Err(SyscallErrorCode::unsupported);
-        }
-        if flags.contains(MemoryProtectionFlags::WRITE) {
-            pt_flags |= Flags::WRITABLE;
-        }
-        if !flags.contains(MemoryProtectionFlags::EXECUTE) {
-            pt_flags |= Flags::NO_EXECUTE;
-        }
-
-        let proc_pt_vaddr = phys_to_virt(self.page_table.phys_addr);
-
-        // The whole area must be unmapped
-        for i in 0..size_pages {
-            let page_start = area_ptr + (i as u64) * PAGE_SIZE_BYTES;
-            if unsafe { self.page_table.translate(proc_pt_vaddr, page_start) }.is_some() {
-                log::warn!("Memory allocation failed: {:p} already mapped", page_start);
-                return Err(SyscallErrorCode::mmap_permission_error);
-            }
-        }
-
-        // Allocate all pages before mapping anything.
-        // On failure, dropping the already allocated pages frees them.
+        // On failure, dropping the already allocated pages frees them
         let mut pages = Vec::with_capacity(size_pages);
         for _ in 0..size_pages {
             let allocation = phys::allocate_zeroed(PAGE_LAYOUT)
                 .map_err(|OutOfMemory| SyscallErrorCode::out_of_memory)?;
             pages.push(allocation);
         }
-        let pages: Arc<[phys::Allocation]> = pages.into();
 
-        log::debug!("mem_alloc: map {} pages at {:p}", size_pages, area_ptr);
+        let slot = self.next_capability_id;
+        self.capabilities.insert(slot, Capability {
+            permissions: Permissions::DUPLICATE | Permissions::TRANSFER,
+            object: Object::Memory {
+                pages: pages.into(),
+                permissions: MemoryPermissions::all(),
+            },
+        });
+        self.next_capability_id = self.next_capability_id.checked_add(1).unwrap();
+
+        Ok(slot)
+    }
+
+    /// Map a whole memory region to the given area. The area must be inside
+    /// the dynamic memory range, and must not have anything mapped in it yet.
+    /// The same slot can be mapped multiple times.
+    pub fn memory_map(
+        &mut self, slot: CapabilitySlot, area_ptr: VirtAddr, flags: MemoryProtectionFlags,
+    ) -> Result<(), SyscallErrorCode> {
+        let Some(cap) = self.capabilities.get(&slot) else {
+            return Err(SyscallErrorCode::cap_slot_empty);
+        };
+
+        let Object::Memory {
+            ref pages,
+            permissions,
+        } = cap.object
+        else {
+            log::warn!("Memory mapping failed: not a memory capability");
+            return Err(SyscallErrorCode::mmap_permission_error);
+        };
+        let pages = pages.clone();
+
+        // Flags must be allowed by the capability
+        let mut pt_flags = Flags::PRESENT;
+        if !flags.contains(MemoryProtectionFlags::READ) {
+            // TODO: unreadable mappings?
+            return Err(SyscallErrorCode::unsupported);
+        }
+        let mut required = MemoryPermissions::READ;
+        if flags.contains(MemoryProtectionFlags::WRITE) {
+            pt_flags |= Flags::WRITABLE;
+            required |= MemoryPermissions::WRITE;
+        }
+        if flags.contains(MemoryProtectionFlags::EXECUTE) {
+            required |= MemoryPermissions::EXEC;
+        } else {
+            pt_flags |= Flags::NO_EXECUTE;
+        }
+        if !permissions.contains(required) {
+            log::warn!(
+                "Memory mapping failed: {:?} not allowed by {:?}",
+                flags,
+                permissions
+            );
+            return Err(SyscallErrorCode::mmap_permission_error);
+        }
+
+        // Area must be page-aligned and inside the dynamic memory range
+        if area_ptr.as_u64() % PAGE_SIZE_BYTES != 0 {
+            log::warn!(
+                "Memory mapping failed: incorrect area aligment {:x}",
+                area_ptr.as_u64()
+            );
+            return Err(SyscallErrorCode::mmap_incorrect_alignment);
+        }
+        let size = (pages.len() as u64) * PAGE_SIZE_BYTES;
+        let area_end = area_ptr.as_u64().checked_add(size);
+        if area_ptr < PROCESS_DYNAMIC_MEMORY
+            || area_end.is_none_or(|end| end > PROCESS_DYNAMIC_MEMORY_END)
+        {
+            log::warn!(
+                "Memory mapping failed: area {:p} (size {:x}) outside dynamic memory",
+                area_ptr,
+                size
+            );
+            return Err(SyscallErrorCode::mmap_permission_error);
+        }
+
+        let proc_pt_vaddr = phys_to_virt(self.page_table.phys_addr);
+
+        // The whole area must be unmapped
+        for i in 0..pages.len() {
+            let page_start = area_ptr + (i as u64) * PAGE_SIZE_BYTES;
+            if unsafe { self.page_table.translate(proc_pt_vaddr, page_start) }.is_some() {
+                log::warn!("Memory mapping failed: {:p} already mapped", page_start);
+                return Err(SyscallErrorCode::mmap_permission_error);
+            }
+        }
+
+        log::debug!("mem_map: map {} pages at {:p}", pages.len(), area_ptr);
 
         for (i, allocation) in pages.iter().enumerate() {
             let page = Page::from_start_address(area_ptr + (i as u64) * PAGE_SIZE_BYTES).unwrap();
@@ -308,55 +392,30 @@ impl Process {
             }
         }
 
-        self.memory_mappings.push(MemoryMapping {
-            start: area_ptr,
-            pages: pages.clone(),
-        });
-
-        let slot = self.next_capability_id;
-        self.capabilities.insert(slot, Capability {
-            permissions: Permissions::DUPLICATE | Permissions::TRANSFER,
-            object: Object::Memory {
+        self.memory_mappings
+            .entry(slot)
+            .or_default()
+            .push(MemoryMapping {
+                start: area_ptr,
                 pages,
-                permissions: MemoryPermissions::all(),
-            },
-        });
-        self.next_capability_id = self.next_capability_id.checked_add(1).unwrap();
+            });
 
-        Ok(slot)
+        Ok(())
     }
 
-    /// Unmap all mappings of a memory region from this process, and delete
-    /// the capability. The pages are freed once the last capability or mapping
-    /// of the region is gone, which might be in another process.
-    pub fn memory_dealloc(&mut self, slot: CapabilitySlot) -> Result<(), SyscallErrorCode> {
+    /// Unmap all mappings made through the given memory capability slot.
+    /// The capability itself is kept.
+    pub fn memory_unmap(&mut self, slot: CapabilitySlot) -> Result<(), SyscallErrorCode> {
         let Some(cap) = self.capabilities.get(&slot) else {
             return Err(SyscallErrorCode::cap_slot_empty);
         };
 
-        let Object::Memory { ref pages, .. } = cap.object else {
-            log::warn!("Memory deallocation failed: not a memory capability");
+        let Object::Memory { .. } = cap.object else {
+            log::warn!("Memory unmapping failed: not a memory capability");
             return Err(SyscallErrorCode::mmap_permission_error);
         };
-        let pages = pages.clone();
 
-        let proc_pt_vaddr = phys_to_virt(self.page_table.phys_addr);
-
-        // Unmap and drop all mappings of this region
-        for mapping in self
-            .memory_mappings
-            .extract_if(.., |m| Arc::ptr_eq(&m.pages, &pages))
-        {
-            for i in 0..mapping.pages.len() {
-                let page =
-                    Page::from_start_address(mapping.start + (i as u64) * PAGE_SIZE_BYTES).unwrap();
-                unsafe {
-                    self.page_table.unmap(proc_pt_vaddr, page).ignore();
-                }
-            }
-        }
-
-        self.capabilities.remove(&slot);
+        self.unmap_slot(slot);
         Ok(())
     }
 }
@@ -561,7 +620,7 @@ unsafe fn create_process(
             stack_memory: stack,
             capabilities,
             next_capability_id: 1,
-            memory_mappings: Vec::new(),
+            memory_mappings: HashMap::new(),
             repeat_syscall: false,
             _elf_image: elf,
             metadata: ProcessMetadata {

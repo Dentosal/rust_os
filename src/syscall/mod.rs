@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use core::convert::{TryFrom, TryInto};
 use core::time::Duration;
 use core::{fmt, mem, ptr};
-use d7abi::ipc::MAX_CAPABILITIES_PER_SEND;
+use d7abi::ipc::{MAX_BYTES_PER_SEND, MAX_CAPABILITIES_PER_SEND};
 use hashbrown::HashSet;
 use spin::Mutex;
 use x86_64::structures::paging::PageTableFlags as Flags;
@@ -285,14 +285,20 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 todo!();
             },
             SC::cap_delete => {
-                todo!();
+                let (cap_slot, _, _, _, _, _) = rsc.args;
+                let Ok(cap_slot) = CapabilitySlot::try_from(cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
+                };
+
+                match process.remove_capability(cap_slot) {
+                    Some(_) => SyscallResult::Continue(Ok(0)),
+                    None => SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into())),
+                }
             },
-            SC::ipc_make_channel => {
+            SC::ipc_make_mailbox => {
                 let (_, _, _, _, _, _) = rsc.args;
 
                 let mailbox = Arc::new(Mutex::new(Mailbox::new()));
-                let weak_mailbox = Arc::downgrade(&mailbox);
-
                 let cap_id_start = process.next_capability_id;
                 process
                     .capabilities
@@ -301,18 +307,40 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                         object: Object::Receiver(mailbox),
                     });
                 process.next_capability_id = process.next_capability_id.strict_add(1);
+                SyscallResult::Continue(Ok(cap_id_start as u64))
+            },
+            SC::ipc_mint => {
+                let (cap_slot, badge, _, _, _, _) = rsc.args;
+
+                let Ok(cap_slot) = CapabilitySlot::try_from(cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
+                };
+
+                let Some(cap) = process.capabilities.get(&cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
+                };
+
+                let Object::Receiver(ref rx) = cap.object else {
+                    return SyscallResult::Continue(Err(ErrorCode::ipc_incorrect_cap.into()));
+                };
+
+                let weak_mailbox = Arc::downgrade(rx);
+
+                let cap_id_start = process.next_capability_id;
                 process
                     .capabilities
                     .insert(process.next_capability_id, Capability {
                         permissions: Permissions::all(),
-                        object: Object::Sender(weak_mailbox),
+                        object: Object::Sender {
+                            target: weak_mailbox,
+                            badge,
+                        },
                     });
                 process.next_capability_id = process.next_capability_id.strict_add(1);
-
                 SyscallResult::Continue(Ok(cap_id_start as u64))
             },
             SC::ipc_send => {
-                let (dst_cap_slot, flags_and_len, selector, send_caps_ptr, _, _) = rsc.args;
+                let (dst_cap_slot, flags_and_lengths, data_ptr, send_caps_ptr, _, _) = rsc.args;
 
                 let Ok(dst_cap_slot) = CapabilitySlot::try_from(dst_cap_slot) else {
                     return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
@@ -326,23 +354,41 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     return SyscallResult::Continue(Err(ErrorCode::ipc_incorrect_cap.into()));
                 };
 
-                let blocking = (flags_and_len >> 63) != 0;
-                let len = ((flags_and_len << 1) >> 1) as usize;
+                let blocking = (flags_and_lengths >> 63) != 0;
+                let len_caps = ((flags_and_lengths << 1) >> 33) as usize;
+                let len_data = flags_and_lengths as u32 as usize;
 
-                if len > MAX_CAPABILITIES_PER_SEND {
+                if len_caps > MAX_CAPABILITIES_PER_SEND {
                     return SyscallResult::Continue(Err(ErrorCode::ipc_too_many_caps.into()));
+                }
+                if len_data > MAX_BYTES_PER_SEND {
+                    return SyscallResult::Continue(Err(ErrorCode::too_large.into()));
                 }
 
                 // Release the borrow of the process capability table
                 let tx = tx.clone();
 
+                // Read the message data
+                let mut data = Vec::with_capacity(len_data);
+                if len_data > 0 {
+                    let data_ptr = VirtAddr::new(data_ptr);
+                    let Some((_area, slice)) =
+                        (unsafe { process.memory_slice(data_ptr, len_data) })
+                    else {
+                        return SyscallResult::Terminate(process::ProcessResult::Failed(
+                            process::Error::Pointer(data_ptr),
+                        ));
+                    };
+                    data.extend_from_slice(slice);
+                }
+
                 // Read the capability list: each entry is a u64, with
                 // the slot in the low 32 bits and the mode in the high 32 bits
-                let mut to_send: Vec<(CapabilitySlot, bool)> = Vec::with_capacity(len);
-                if len > 0 {
+                let mut to_send: Vec<(CapabilitySlot, bool)> = Vec::with_capacity(len_caps);
+                if len_caps > 0 {
                     let send_caps_ptr = VirtAddr::new(send_caps_ptr);
                     let Some((_area, slice)) = (unsafe {
-                        process.memory_slice(send_caps_ptr, mem::size_of::<u64>() * len)
+                        process.memory_slice(send_caps_ptr, mem::size_of::<u64>() * len_caps)
                     }) else {
                         return SyscallResult::Terminate(process::ProcessResult::Failed(
                             process::Error::Pointer(send_caps_ptr),
@@ -365,7 +411,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 // Validate all capabilities before modifying anything, so that the
                 // transfer is atomic. A moved slot cannot appear in the list again.
                 let mut moved: HashSet<CapabilitySlot> = HashSet::new();
-                let mut payload = Vec::with_capacity(len);
+                let mut capabilities = Vec::with_capacity(len_caps);
                 for &(slot, is_copy) in &to_send {
                     if moved.contains(&slot) {
                         return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
@@ -385,7 +431,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     if !is_copy {
                         moved.insert(slot);
                     }
-                    payload.push(cap.clone());
+                    capabilities.push(cap.clone());
                 }
 
                 let Some(mailbox) = tx.upgrade() else {
@@ -394,12 +440,12 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
 
                 let push_result = mailbox
                     .lock()
-                    .push_reliable(ipc::Message { selector, payload });
+                    .push_reliable(ipc::Message { data, capabilities });
                 match push_result {
                     Ok(event) => {
                         // Delivered, remove moved capabilities from the sender
                         for slot in moved {
-                            process.capabilities.remove(&slot);
+                            process.remove_capability(slot);
                         }
                         if let Some(ipc::TriggerEvent(event)) = event {
                             sched.on_explicit_event(event);
@@ -416,10 +462,11 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::ipc_receive => {
-                let (cap_slot, written_count_ptr, recv_caps_buf_ptr, _, _, _) = rsc.args;
+                let (cap_slot, data_buf_ptr, data_buf_len, recv_caps_buf_ptr, _, _) = rsc.args;
                 let Ok(cap_slot) = CapabilitySlot::try_from(cap_slot) else {
                     return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
                 };
+                let data_buf_len = try_len!(data_buf_len);
 
                 let Some(cap) = process.capabilities.get(&cap_slot) else {
                     return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
@@ -429,57 +476,76 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     return SyscallResult::Continue(Err(ErrorCode::ipc_incorrect_cap.into()));
                 };
 
-                let msg = match rx.lock().pop_or_event() {
-                    Ok(msg) => msg,
-                    Err(event) => {
-                        return SyscallResult::RepeatAfter(WaitFor::Event(event));
-                    },
+                // Release the borrow of the process capability table
+                let rx = rx.clone();
+
+                // Only consume the message if it fits into the buffer
+                let msg = {
+                    let mut mailbox = rx.lock();
+                    match mailbox.front_or_event() {
+                        Ok(msg) if msg.data.len() > data_buf_len => {
+                            return SyscallResult::Continue(Err(
+                                ErrorCode::ipc_buffer_too_small.into()
+                            ));
+                        },
+                        Ok(_) => mailbox.pop().unwrap(),
+                        Err(event) => {
+                            return SyscallResult::RepeatAfter(WaitFor::Event(event));
+                        },
+                    }
                 };
 
-                // Reserve capabilities
-                let num_recv_caps = msg.payload.len();
-                let mut ids = [CapabilitySlot::default(); MAX_CAPABILITIES_PER_SEND];
-                for (i, cap) in msg.payload.into_iter().enumerate() {
-                    ids[i] = process.next_capability_id;
-                    process.capabilities.insert(process.next_capability_id, cap);
-                    // TODO: reuse old ids on overflow?
-                    process.next_capability_id = process.next_capability_id.strict_add(1);
+                let data_len = msg.data.len();
+                let num_recv_caps = msg.capabilities.len();
+                debug_assert!(data_len <= MAX_BYTES_PER_SEND);
+                debug_assert!(num_recv_caps <= MAX_CAPABILITIES_PER_SEND);
+
+                // Copy data
+                if data_len > 0 {
+                    let data_buf_ptr = VirtAddr::new(data_buf_ptr);
+                    let Some((_area, slice)) =
+                        (unsafe { process.memory_slice_mut(data_buf_ptr, data_len) })
+                    else {
+                        return SyscallResult::Terminate(process::ProcessResult::Failed(
+                            process::Error::Pointer(data_buf_ptr),
+                        ));
+                    };
+                    slice.copy_from_slice(&msg.data);
                 }
 
-                // Copy received count
-                let written_count_ptr = VirtAddr::new(written_count_ptr);
-                if let Some((_area, slice)) =
-                    unsafe { process.memory_slice_mut(written_count_ptr, 8) }
-                {
-                    slice.copy_from_slice(&(num_recv_caps as u64).to_le_bytes());
-                } else {
-                    return SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(written_count_ptr),
-                    ));
-                }
-
-                // Copy actually received items
-                let recv_caps_buf_ptr = VirtAddr::new(recv_caps_buf_ptr);
-                if let Some((_area, slice)) = unsafe {
-                    process.memory_slice_mut(
-                        recv_caps_buf_ptr,
-                        mem::size_of::<u32>() * MAX_CAPABILITIES_PER_SEND,
-                    )
-                } {
-                    for (w, cap_slot) in
-                        unsafe { slice.as_chunks_unchecked_mut::<{ mem::size_of::<u32>() }>() }
-                            .iter_mut()
-                            .zip(ids[..num_recv_caps].into_iter())
-                    {
-                        w.copy_from_slice(&cap_slot.to_le_bytes());
+                // Insert capabilities, and write their slots
+                if num_recv_caps > 0 {
+                    let mut slots = Vec::with_capacity(num_recv_caps);
+                    for cap in msg.capabilities {
+                        let slot = process.next_capability_id;
+                        process.capabilities.insert(slot, cap);
+                        // TODO: reuse old ids on overflow?
+                        process.next_capability_id = process.next_capability_id.strict_add(1);
+                        slots.push(slot);
                     }
-                } else {
-                    return SyscallResult::Terminate(process::ProcessResult::Failed(
-                        process::Error::Pointer(recv_caps_buf_ptr),
-                    ));
+
+                    let recv_caps_buf_ptr = VirtAddr::new(recv_caps_buf_ptr);
+                    let Some((_area, slice)) = (unsafe {
+                        process.memory_slice_mut(
+                            recv_caps_buf_ptr,
+                            mem::size_of::<CapabilitySlot>() * num_recv_caps,
+                        )
+                    }) else {
+                        return SyscallResult::Terminate(process::ProcessResult::Failed(
+                            process::Error::Pointer(recv_caps_buf_ptr),
+                        ));
+                    };
+                    for (w, slot) in slice
+                        .chunks_exact_mut(mem::size_of::<CapabilitySlot>())
+                        .zip(slots)
+                    {
+                        w.copy_from_slice(&slot.to_le_bytes());
+                    }
                 }
 
-                SyscallResult::Continue(Ok(msg.selector))
+                // Return both lengths packed: data length in the low 32 bits,
+                // capability count in the high 32 bits
+                SyscallResult::Continue(Ok((data_len as u64) | ((num_recv_caps as u64) << 32)))
             },
             SC::ipc_select => {
                 todo!();
@@ -651,41 +717,54 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 SyscallResult::Continue(Ok(0))
             },
             SC::mem_alloc => {
+                let (len, _, _, _, _, _) = rsc.args;
+                let len = try_len!(len);
+
+                log::debug!("[pid={:2}] mem_alloc len={:x}", pid, len);
+
+                match process.memory_alloc(len) {
+                    Ok(slot) => SyscallResult::Continue(Ok(slot as u64)),
+                    Err(code) => SyscallResult::Continue(Err(code.into())),
+                }
+            },
+            SC::mem_map => {
                 use d7abi::MemoryProtectionFlags as PFlags;
 
-                let (area_len, area_ptr, flags, _, _, _) = rsc.args;
-                let area_len = area_len as usize;
-                let area_ptr = VirtAddr::new(area_ptr);
-
-                // Read flags
-                let Some(flags) = PFlags::from_bits(flags as u8) else {
+                let (cap_slot, area_ptr, flags, _, _, _) = rsc.args;
+                let Ok(cap_slot) = CapabilitySlot::try_from(cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
+                };
+                let Ok(area_ptr) = VirtAddr::try_new(area_ptr) else {
+                    return SyscallResult::Continue(Err(ErrorCode::mmap_permission_error.into()));
+                };
+                let Some(flags) = u8::try_from(flags).ok().and_then(PFlags::from_bits) else {
                     return SyscallResult::Continue(Err(
                         ErrorCode::mmap_invalid_protection_flags.into()
                     ));
                 };
 
                 log::debug!(
-                    "[pid={:2}] mem_alloc ptr={:p} len={:x} flags={:?}",
+                    "[pid={:2}] mem_map slot={} ptr={:p} flags={:?}",
                     pid,
+                    cap_slot,
                     area_ptr,
-                    area_len,
                     flags
                 );
 
-                match process.memory_alloc(area_ptr, area_len, flags) {
-                    Ok(slot) => SyscallResult::Continue(Ok(slot as u64)),
+                match process.memory_map(cap_slot, area_ptr, flags) {
+                    Ok(()) => SyscallResult::Continue(Ok(0)),
                     Err(code) => SyscallResult::Continue(Err(code.into())),
                 }
             },
-            SC::mem_dealloc => {
+            SC::mem_unmap => {
                 let (cap_slot, _, _, _, _, _) = rsc.args;
                 let Ok(cap_slot) = CapabilitySlot::try_from(cap_slot) else {
                     return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
                 };
 
-                log::debug!("[pid={:2}] mem_dealloc slot={}", pid, cap_slot);
+                log::debug!("[pid={:2}] mem_unmap slot={}", pid, cap_slot);
 
-                match process.memory_dealloc(cap_slot) {
+                match process.memory_unmap(cap_slot) {
                     Ok(()) => SyscallResult::Continue(Ok(0)),
                     Err(code) => SyscallResult::Continue(Err(code.into())),
                 }

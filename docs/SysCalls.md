@@ -28,18 +28,18 @@ Number | Name              | Arguments (logical)   | On success  | Short descrip
 0x51   | sched_sleep_ns    | ns                    | -           | Sleep specified number of nanoseconds
 0x60   | cap_duplicate     | old,new,mask1,mask2   | -           | Duplicate a token, bitmasking it's perms
 0x61   | cap_delete        | slot                  | -           | Delete a capability slot
-0x70   | ipc_make_channel  | -                     | cap_start   | Create an IPC channel
-0x71   | ipc_send          | to_cap,flags,s,buf    | -           | Send IPC message and caps
-0x72   | ipc_receive       | from_cap,len,buf      | -           | Receive IPC message and caps (blocking)
+0x70   | ipc_make_mailbox  | -                     | cap_start   | Create an IPC channel
+0x71   | ipc_send          | to_cap,flags,*data*,*caps* | -      | Send IPC message and caps
+0x72   | ipc_receive       | from_cap,**data**,*caps*   | lengths | Receive IPC message and caps (blocking)
 0x73   | ipc_select        | **caps**, noblock?    | index       | Wait until first message is available
 0x80   | kernel_log_read   | **buffer**            | byte_count  | Read all new logs to **buf** (nonblocking)
 0x84   | irq_set_handler   | irq_number, **code**  | -           | Assignes **code** to be ran on irq
 0x90   | mmap_physical     | len,paddr,vaddr,flags | *ptr*       | Map phys memory location to process memory
 0x92   | dma_allocate      | len                   | PhysAddr    | Allocate DMA-accessible physical memory
 0x93   | dma_free          | PhysAddr, len         | -           | Deallocate DMA-accessible physical memory
-0x94   | mem_alloc         | **area**, flags       | cap_slot    | Create virtual region backed by actual memory
-0x95   | mem_dealloc       | cap_slot              | -           | Unmap the region and delete the capability
-0x96   | mem_share         | **area**, flags       | CapToken    | Create a capability to share memory with
+0x94   | mem_alloc         | len                   | cap_slot    | Allocate a memory region, without mapping it
+0x95   | mem_map           | cap_slot, vaddr, flags| -           | Map the whole region to dynamic memory area
+0x96   | mem_unmap         | cap_slot              | -           | Unmap all mappings made through cap_slot
 
 *Cursived* text implies that something is a pointer.
 **Bold** text implies that something is a fixed-size slice, i.e. `len, ptr` pair.

@@ -2,7 +2,7 @@ use core::mem;
 use core::ptr::NonNull;
 use volatile::Volatile;
 
-use libd7::{syscall, PhysAddr, VirtAddr};
+use libd7::{PhysAddr, VirtAddr, syscall};
 
 const SCREEN_HEIGHT: usize = 25;
 const SCREEN_WIDTH: usize = 80;

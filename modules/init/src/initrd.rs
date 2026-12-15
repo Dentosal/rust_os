@@ -3,7 +3,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
-use libd7::{x86_64::{PhysAddr, VirtAddr}, pinecone, syscall::{self, MemoryProtectionFlags}};
+use libd7::{
+    pinecone,
+    syscall::{self, MemoryProtectionFlags},
+    x86_64::{PhysAddr, VirtAddr},
+};
 
 use d7initrd::{FileEntry, HEADER_MAGIC, HEADER_SIZE_BYTES};
 
@@ -26,13 +30,14 @@ pub struct Info {
 pub fn init(info: Info) -> InitRD {
     unsafe {
         let vp = VirtAddr::new(0x3000_0000_0000); // HACK
-        
+
         syscall::mmap_physical(
             info.start_addr,
             vp,
             info.total_size,
-            MemoryProtectionFlags::READ
-        ).expect("Failed to mmap initrd");
+            MemoryProtectionFlags::READ,
+        )
+        .expect("Failed to mmap initrd");
 
         let p: *const u8 = vp.as_ptr();
 
@@ -53,7 +58,7 @@ pub fn init(info: Info) -> InitRD {
         // Initialize
         let files_offset = HEADER_SIZE_BYTES + (size_flist as usize);
         let files_len = size_total as usize - files_offset;
-        
+
         InitRD {
             files: file_list.into_iter().map(|f| (f.name.clone(), f)).collect(),
             slice: core::slice::from_raw_parts(p.add(files_offset), files_len),
@@ -70,4 +75,3 @@ impl InitRD {
         Some(&self.slice[start..start + len])
     }
 }
-

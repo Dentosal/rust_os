@@ -1,16 +1,16 @@
 use alloc::string::String;
 use alloc::vec::Vec;
-use hashbrown::HashMap;
 use core::time::Duration;
+use hashbrown::HashMap;
 
 use libd7::{
     ipc,
     net::tcp::socket_ipc_protocol::{BindError, Error, Reply, Request},
-    net::{d7net::*, NetworkError, SocketId},
+    net::{NetworkError, SocketId, d7net::*},
     random, time,
 };
 
-use crate::{ports, NET_STATE};
+use crate::{NET_STATE, ports};
 
 use super::new_socket_id;
 
@@ -313,7 +313,8 @@ impl TcpHandler {
                     let topic_name = random_topic_name();
                     match socket.call_accept(|parent| SocketData {
                         handler: SocketHandler {
-                            msg_subscription: ipc::Server::pipe(&topic_name).expect("IPC server creation failed"),
+                            msg_subscription: ipc::Server::pipe(&topic_name)
+                                .expect("IPC server creation failed"),
                         },
                         local_port: parent.user_data().local_port,
                         send_error: None,
@@ -323,7 +324,10 @@ impl TcpHandler {
                         Ok((addr, socket)) => {
                             let new_id = new_socket_id();
                             accepted_new_socket = Some((new_id, socket));
-                            Ok(Reply::Accept { addr, topic: topic_name })
+                            Ok(Reply::Accept {
+                                addr,
+                                topic: topic_name,
+                            })
                         },
                         Err(err) => Err(err),
                     }
@@ -354,7 +358,10 @@ impl TcpHandler {
             self.bindings.insert(
                 Binding {
                     // TODO: if socket has any set, inherit that
-                    local: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), (&socket).user_data().local_port),
+                    local: SocketAddr::new(
+                        IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                        (&socket).user_data().local_port,
+                    ),
                     remote: Some(socket.remote()),
                 },
                 new_id,
@@ -429,14 +436,18 @@ impl TcpHandler {
             data: tcp_segment.payload,
         };
 
-        let Some(socket_id) = self.socket_for(
-            Binding {
-                local: SocketAddr::new(IpAddr::V4(ip_header.dst_ip), tcp_segment.header.dst_port),
-                remote: Some(SocketAddr::new(IpAddr::V4(ip_header.src_ip), tcp_segment.header.src_port)),
-            }
-        )
-        else {
-            log::warn!("No TCP handlers assigned for {}:{}", ip_header.dst_ip, tcp_segment.header.dst_port);
+        let Some(socket_id) = self.socket_for(Binding {
+            local: SocketAddr::new(IpAddr::V4(ip_header.dst_ip), tcp_segment.header.dst_port),
+            remote: Some(SocketAddr::new(
+                IpAddr::V4(ip_header.src_ip),
+                tcp_segment.header.src_port,
+            )),
+        }) else {
+            log::warn!(
+                "No TCP handlers assigned for {}:{}",
+                ip_header.dst_ip,
+                tcp_segment.header.dst_port
+            );
             log::trace!("Bindings {:?}", self.bindings);
             if let Some(_reply) = tcp::state::response_to_closed(seg) {
                 // TODO: send reply

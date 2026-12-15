@@ -18,17 +18,19 @@ pub enum SyscallNumber {
     sched_sleep_ns = 0x51,
     cap_duplicate = 0x60,
     cap_delete = 0x61,
-    ipc_make_channel = 0x70,
-    ipc_send = 0x71,
-    ipc_receive = 0x72,
-    ipc_select = 0x73,
+    ipc_make_mailbox = 0x70,
+    ipc_mint = 0x71,
+    ipc_send = 0x72,
+    ipc_receive = 0x73,
+    ipc_select = 0x74,
     kernel_log_read = 0x80,
     irq_set_handler = 0x84,
     mmap_physical = 0x90,
     dma_allocate = 0x92,
     dma_free = 0x93,
     mem_alloc = 0x94,
-    mem_dealloc = 0x95,
+    mem_map = 0x95,
+    mem_unmap = 0x96,
 }
 
 #[derive(Debug, Copy, Clone, TryFromPrimitive, IntoPrimitive, Deserialize, Serialize)]
@@ -74,4 +76,6 @@ pub enum SyscallErrorCode {
     mmap_incorrect_alignment,
     /// Operation is not allowed
     mmap_permission_error,
+    /// Receive buffer is too small for the message. The message is not consumed.
+    ipc_buffer_too_small,
 }

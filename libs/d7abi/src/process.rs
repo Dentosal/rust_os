@@ -1,9 +1,9 @@
 use core::fmt;
 use core::num::NonZeroU64;
 use serde::{Deserialize, Serialize};
+use x86_64::VirtAddr;
 use x86_64::structures::idt::InterruptStackFrameValue;
 use x86_64::structures::idt::PageFaultErrorCode;
-use x86_64::VirtAddr;
 
 /// ProcessId is stores as `NonZeroU64`, so that `Option<ProcessId>`
 /// still has uses only `size_of<Processid>` bytes

@@ -1,21 +1,19 @@
 #![no_std]
-
 #![deny(unused_must_use)]
 
 #[macro_use]
 extern crate alloc;
 
-use alloc::vec::Vec;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 #[macro_use]
 extern crate libd7;
 
 use libd7::{
-    net::{tcp, Ipv4Addr, SocketAddr},
-    service,
     fs,
-    syscall,
+    net::{Ipv4Addr, SocketAddr, tcp},
+    service, syscall,
 };
 
 #[unsafe(no_mangle)]
@@ -39,7 +37,7 @@ fn main_inner() -> Result<(), tcp::Error> {
 
     while let Ok((client, addr)) = socket.accept() {
         // TODO: move this to another thread if we ever support those
-        
+
         println!("New connection from {}", addr);
         if let Err(err) = session(&client) {
             println!("Client {} error: {:?}", addr, err);
@@ -68,9 +66,7 @@ fn session(client: &tcp::Stream) -> Result<(), tcp::Error> {
         // Send back every complete line, keep the incomplete tail buffered
         if let Some(last_nl) = pending.iter().rposition(|&b| b == b'\n') {
             let rest = pending.split_off(last_nl + 1);
-            run_command(&pending, |s| {
-                client.send(s.as_bytes())
-            })?;
+            run_command(&pending, |s| client.send(s.as_bytes()))?;
             pending = rest;
         }
     }
@@ -105,9 +101,9 @@ fn run_command<F: Fn(String) -> Result<(), E>, E>(cmd: &[u8], f: F) -> Result<Af
     // TODO: more built in commands, esp. job control and scripting
     match cmd.as_str() {
         "exit" => return Ok(AfterCommand::Exit),
-        _ => {}
+        _ => {},
     }
-    
+
     match fs::read(&format!("/bin/{}", cmd)) {
         Ok(image) => {
             let pid = match syscall::exec(&image, &args) {
@@ -116,7 +112,7 @@ fn run_command<F: Fn(String) -> Result<(), E>, E>(cmd: &[u8], f: F) -> Result<Af
                     // TODO: case-by-case messages?
                     f(format!("Command failed to start: {}: {:?}\n", cmd, err))?;
                     return Ok(AfterCommand::Continue);
-                }
+                },
             };
 
             // TODO: IO redirect
@@ -127,6 +123,6 @@ fn run_command<F: Fn(String) -> Result<(), E>, E>(cmd: &[u8], f: F) -> Result<Af
             // TODO: case-by-case messages
             f(format!("Command not found: {}: {:?}\n", cmd, err))?;
             Ok(AfterCommand::Continue)
-        }
+        },
     }
 }

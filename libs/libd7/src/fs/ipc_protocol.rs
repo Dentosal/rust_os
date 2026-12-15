@@ -32,7 +32,9 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
     /// File opened, per-file requests go to this topic
-    Opened { topic: String },
+    Opened {
+        topic: String,
+    },
     DirEntries(Vec<DirEntry>),
     Metadata(Metadata),
     NoData,

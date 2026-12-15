@@ -10,12 +10,3 @@ impl fmt::Display for ServiceName {
         write!(f, "{}", self.0)
     }
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Registration {
-    /// Service name
-    pub name: ServiceName,
-    /// Oneshot services are considired running after they have completed successfully
-    #[serde(default)]
-    pub oneshot: bool,
-}

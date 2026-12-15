@@ -15,8 +15,10 @@ use libd7::{ipc, random};
 use crate::cursor::{DiskCursor, DiskCursorIoError};
 
 pub type Fs = fatfs::FileSystem<DiskCursor>;
-type FsFile = fatfs::File<'static, DiskCursor, fatfs::DefaultTimeProvider, fatfs::LossyOemCpConverter>;
-type FsDir = fatfs::Dir<'static, DiskCursor, fatfs::DefaultTimeProvider, fatfs::LossyOemCpConverter>;
+type FsFile =
+    fatfs::File<'static, DiskCursor, fatfs::DefaultTimeProvider, fatfs::LossyOemCpConverter>;
+type FsDir =
+    fatfs::Dir<'static, DiskCursor, fatfs::DefaultTimeProvider, fatfs::LossyOemCpConverter>;
 type FsError = fatfs::Error<DiskCursorIoError>;
 
 /// Largest single read reply, to keep IPC messages bounded
@@ -215,13 +217,14 @@ impl FsServer {
         }
     }
 
-    fn open_file(&mut self, path: &str, mut options: OpenOptions) -> Result<proto::Reply, proto::Error> {
+    fn open_file(
+        &mut self, path: &str, mut options: OpenOptions,
+    ) -> Result<proto::Reply, proto::Error> {
         if options.contains(OpenOptions::APPEND) {
             options |= OpenOptions::WRITE;
         }
         let writable = options.contains(OpenOptions::WRITE);
-        let needs_write =
-            OpenOptions::CREATE | OpenOptions::CREATE_NEW | OpenOptions::TRUNCATE;
+        let needs_write = OpenOptions::CREATE | OpenOptions::CREATE_NEW | OpenOptions::TRUNCATE;
         if !options.intersects(OpenOptions::READ | OpenOptions::WRITE)
             || (options.intersects(needs_write) && !writable)
         {

@@ -65,14 +65,20 @@ impl ToSocketAddrs for (IpAddr, u16) {
 impl ToSocketAddrs for (Ipv4Addr, u16) {
     type Iter = impl Iterator<Item = SocketAddr>;
     fn to_socket_addrs(&self) -> Result<Self::Iter, NetworkError> {
-        Ok(core::iter::once(SocketAddr::new(IpAddr::V4(self.0), self.1)))
+        Ok(core::iter::once(SocketAddr::new(
+            IpAddr::V4(self.0),
+            self.1,
+        )))
     }
 }
 
 impl ToSocketAddrs for (Ipv6Addr, u16) {
     type Iter = impl Iterator<Item = SocketAddr>;
     fn to_socket_addrs(&self) -> Result<Self::Iter, NetworkError> {
-        Ok(core::iter::once(SocketAddr::new(IpAddr::V6(self.0), self.1)))
+        Ok(core::iter::once(SocketAddr::new(
+            IpAddr::V6(self.0),
+            self.1,
+        )))
     }
 }
 
@@ -89,17 +95,16 @@ impl ToSocketAddrs for (&str, u16) {
         } else {
             // Resolve address
             // TODO: ipv6 support
-            let r: Result<Vec<dns::QueryResult>, dns::NxDomain> =
-                todo!();
-                // match ipc::request("netd/dns/resolve", (host, dns::QueryType::A)) {
-                //     Ok(ok) => ok,
-                //     Err(syscall_error) => match syscall_error {
-                //         d7abi::SyscallErrorCode::ipc_delivery_target_nack => {
-                //             return Err(NetworkError::NameResolution);
-                //         },
-                //         other => panic!("Syscall error {:?}", other),
-                //     },
-                // };
+            let r: Result<Vec<dns::QueryResult>, dns::NxDomain> = todo!();
+            // match ipc::request("netd/dns/resolve", (host, dns::QueryType::A)) {
+            //     Ok(ok) => ok,
+            //     Err(syscall_error) => match syscall_error {
+            //         d7abi::SyscallErrorCode::ipc_delivery_target_nack => {
+            //             return Err(NetworkError::NameResolution);
+            //         },
+            //         other => panic!("Syscall error {:?}", other),
+            //     },
+            // };
 
             #[nested]
             match r {

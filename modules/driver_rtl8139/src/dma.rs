@@ -1,6 +1,6 @@
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use libd7::{syscall, PhysAddr, VirtAddr};
+use libd7::{PhysAddr, VirtAddr, syscall};
 
 static MAPPED: AtomicBool = AtomicBool::new(false);
 static VIRTUAL_ADDR: VirtAddr = unsafe { VirtAddr::new_unsafe(0x10_0000_0000) }; // Should be free

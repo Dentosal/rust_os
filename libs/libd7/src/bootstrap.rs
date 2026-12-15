@@ -2,7 +2,8 @@
 //!
 //! Every process (unless built with `custom-bootstrap-channel`) receives
 //! exactly one message on its bootstrap channel (capability slot 0) before `main`
-//! runs. The selector of that message is a [`BootstrapCapabilities`] bitmask, and
+//! runs. The data of that message is a [`BootstrapCapabilities`] bitmask as a
+//! little-endian `u64`, and
 //! the attached capabilities are the corresponding handles, in the order of the
 //! bits, lowest bit first.
 
@@ -35,88 +36,73 @@ pub use self::receive::*;
 /// Receiving side, replaced by custom handling with `custom-bootstrap-channel`
 #[cfg(not(feature = "custom-bootstrap-channel"))]
 mod receive {
+    use core::convert::TryInto;
+
     use super::BootstrapCapabilities;
     use crate::{
-        capability::{Capability, RawCapability},
+        capability::Capability,
         ipc::{Receiver, Sender},
         process::Process,
     };
 
-    /// Handles received through the bootstrap channel
-    pub struct Handles {
-        pub stdin: Option<Receiver>,
-        pub stdout: Option<Sender>,
-        pub stderr: Option<Sender>,
-        pub this_process: Option<Process>,
-        pub srv_dir: Option<RawCapability>,
+    /// Handles that are shared by the whole process
+    struct Shared {
+        stdout: Option<Sender>,
+        stderr: Option<Sender>,
+        this_process: Option<Process>,
+        srv_dir: Option<Sender>,
     }
 
-    /// Capability slots received through the bootstrap channel and not yet claimed.
-    ///
-    /// Only the raw slot numbers are stored here: slots are process-wide, so they can
-    /// be shared between threads. The typed handles are `!Send`, so ownership of each
-    /// one is handed out exactly once, to whichever thread claims it.
-    struct Slots {
-        stdin: Option<u32>,
-        stdout: Option<u32>,
-        stderr: Option<u32>,
-        this_process: Option<u32>,
-        srv_dir: Option<u32>,
+    /// Set once by `bootstrap`, before `main` runs
+    static SHARED: spin::Once<Shared> = spin::Once::new();
+
+    /// Stdin has a single owner, as concurrent receivers would get
+    /// messages in an unpredictable order
+    static STDIN: spin::Mutex<Option<Receiver>> = spin::Mutex::new(None);
+
+    fn shared() -> &'static Shared {
+        SHARED.get().expect("Bootstrap handles not received yet")
     }
 
-    static SLOTS: spin::Mutex<Slots> = spin::Mutex::new(Slots {
-        stdin: None,
-        stdout: None,
-        stderr: None,
-        this_process: None,
-        srv_dir: None,
-    });
+    /// Service directory, if given by the parent process
+    pub fn srv_dir() -> Option<&'static Sender> {
+        shared().srv_dir.as_ref()
+    }
 
-    // Safety (all `take_*` functions): slots are stored in `bootstrap` only with the type
-    // the sender declared for them, and each one is removed when claimed, so there is
-    // never more than one handle for a slot.
+    /// Standard output, if given by the parent process
+    pub fn stdout() -> Option<&'static Sender> {
+        shared().stdout.as_ref()
+    }
 
+    /// Standard error, if given by the parent process
+    pub fn stderr() -> Option<&'static Sender> {
+        shared().stderr.as_ref()
+    }
+
+    /// Control handle of this process, if given by the parent process
+    pub fn this_process() -> Option<&'static Process> {
+        shared().this_process.as_ref()
+    }
+
+    /// Claim standard input. Returns `None` if it was not given or is already claimed.
     pub fn take_stdin() -> Option<Receiver> {
-        let slot = SLOTS.lock().stdin.take()?;
-        Some(unsafe { Receiver::from_cap_slot(slot) })
-    }
-    pub fn take_stdout() -> Option<Sender> {
-        let slot = SLOTS.lock().stdout.take()?;
-        Some(unsafe { Sender::from_cap_slot(slot) })
-    }
-    pub fn take_stderr() -> Option<Sender> {
-        let slot = SLOTS.lock().stderr.take()?;
-        Some(unsafe { Sender::from_cap_slot(slot) })
-    }
-    pub fn take_this_process() -> Option<Process> {
-        let slot = SLOTS.lock().this_process.take()?;
-        Some(unsafe { Process::from_cap_slot(slot) })
-    }
-    pub fn take_srv_dir() -> Option<RawCapability> {
-        let slot = SLOTS.lock().srv_dir.take()?;
-        Some(unsafe { RawCapability::from_cap_slot(slot) })
-    }
-
-    /// Claim all remaining bootstrap handles at once
-    pub fn take_all() -> Handles {
-        Handles {
-            stdin: take_stdin(),
-            stdout: take_stdout(),
-            stderr: take_stderr(),
-            this_process: take_this_process(),
-            srv_dir: take_srv_dir(),
-        }
+        STDIN.lock().take()
     }
 
     /// Receive and store the bootstrap message. Called from `_start` before `main`.
     pub(crate) fn bootstrap() {
         let bootstrap_channel = unsafe { Receiver::from_cap_slot(0) };
-        let (selector, caps) = bootstrap_channel
+        let (data, caps) = bootstrap_channel
             .receive()
             .expect("Failed to read bootstrap channel message");
 
-        let flags = BootstrapCapabilities::from_bits(selector)
-            .unwrap_or_else(|| panic!("Unknown bootstrap capability flags: {:#x}", selector));
+        let bits = u64::from_le_bytes(
+            data.as_slice()
+                .try_into()
+                .unwrap_or_else(|_| panic!("Invalid bootstrap message length {}", data.len())),
+        );
+        let flags = BootstrapCapabilities::from_bits(bits)
+            .unwrap_or_else(|| panic!("Unknown bootstrap capability flags: {:#x}", bits));
 
         assert_eq!(
             caps.len(),
@@ -132,13 +118,18 @@ mod receive {
                 .then(|| caps.next().expect("count checked above").cap_slot())
         };
 
-        // The order of these must match the bit order of the flags
-        let mut slots = SLOTS.lock();
-        slots.stdin = take(BootstrapCapabilities::STDIN);
-        slots.stdout = take(BootstrapCapabilities::STDOUT);
-        slots.stderr = take(BootstrapCapabilities::STDERR);
-        slots.this_process = take(BootstrapCapabilities::THIS_PROCESS);
-        slots.srv_dir = take(BootstrapCapabilities::SRVDIR);
+        // Safety: the sender declares the types of the capabilities using the flags.
+        // The order of these must match the bit order of the flags.
+        unsafe {
+            *STDIN.lock() = take(BootstrapCapabilities::STDIN).map(|s| Receiver::from_cap_slot(s));
+            SHARED.call_once(|| Shared {
+                stdout: take(BootstrapCapabilities::STDOUT).map(|s| Sender::from_cap_slot(s)),
+                stderr: take(BootstrapCapabilities::STDERR).map(|s| Sender::from_cap_slot(s)),
+                this_process: take(BootstrapCapabilities::THIS_PROCESS)
+                    .map(|s| Process::from_cap_slot(s)),
+                srv_dir: take(BootstrapCapabilities::SRVDIR).map(|s| Sender::from_cap_slot(s)),
+            });
+        }
     }
 }
 
@@ -206,6 +197,6 @@ impl BootstrapSend<'_> {
 
         let refs: Vec<(SendCapability, &RawCapability)> =
             caps.iter().map(|(mode, cap)| (*mode, cap)).collect();
-        syscall::ipc_send(channel, flags.bits(), &refs, true)
+        syscall::ipc_send(channel, &flags.bits().to_le_bytes(), &refs, true)
     }
 }

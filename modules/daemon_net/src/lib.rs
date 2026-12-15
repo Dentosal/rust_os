@@ -25,9 +25,9 @@ use serde::{Deserialize, Serialize};
 use libd7::{
     ipc,
     net::{
+        SocketId,
         d7net::*,
         tcp::socket_ipc_protocol::{Bind, BindError},
-        SocketId,
     },
     select, service,
 };
@@ -101,7 +101,8 @@ pub fn on_packet(packet: &[u8]) {
 
     log::trace!(
         "Received {:?} packet from {:?}",
-        frame.header.ethertype, frame.header.src_mac
+        frame.header.ethertype,
+        frame.header.src_mac
     );
 
     match frame.header.ethertype {
@@ -125,9 +126,15 @@ pub fn on_packet(packet: &[u8]) {
                     let udp_packet = udp::Packet::from_bytes(&ip_packet.payload);
                     println!("{:?}", udp_packet.header);
 
-                    let addr_exact = SocketAddr::new(IpAddr::V4(ip_packet.header.dst_ip), udp_packet.header.dst_port);
+                    let addr_exact = SocketAddr::new(
+                        IpAddr::V4(ip_packet.header.dst_ip),
+                        udp_packet.header.dst_port,
+                    );
 
-                    let addr_any_ip = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), udp_packet.header.dst_port);
+                    let addr_any_ip = SocketAddr::new(
+                        IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                        udp_packet.header.dst_port,
+                    );
 
                     let mut net_state = NET_STATE.write();
                     if let Some(handler) = net_state

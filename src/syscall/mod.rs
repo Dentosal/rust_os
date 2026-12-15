@@ -113,7 +113,7 @@ macro_rules! try_ipc {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RawSyscall {
     pub routine: u64,
-    args: (u64, u64, u64, u64),
+    args: (u64, u64, u64, u64, u64, u64),
 }
 
 fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> SyscallResult {
@@ -126,7 +126,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
             SC::exit => SyscallResult::Terminate(process::ProcessResult::Completed(rsc.args.0)),
             SC::get_pid => SyscallResult::Continue(Ok(pid.as_u64())),
             SC::debug_print => {
-                let (str_len, str_ptr, _, _) = rsc.args;
+                let (str_len, str_ptr, _, _, _, _) = rsc.args;
 
                 let str_ptr = VirtAddr::new(str_ptr);
                 let str_len = try_len!(str_len);
@@ -147,7 +147,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 SyscallResult::Continue(Ok(0))
             },
             SC::exec => {
-                let (image_len, image_ptr, args_size, args_ptr) = rsc.args;
+                let (image_len, image_ptr, args_size, args_ptr, _, _) = rsc.args;
                 let image_len = try_len!(image_len);
                 let args_size = try_len!(args_size);
 
@@ -201,16 +201,16 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::random => {
-                let (entropy, _, _, _) = rsc.args;
+                let (entropy, _, _, _, _, _) = rsc.args;
                 crate::random::insert_entropy(entropy);
                 SyscallResult::Switch(Ok(crate::random::read()), WaitFor::None)
             },
             SC::sched_yield => {
-                let (_, _, _, _) = rsc.args;
+                let (_, _, _, _, _, _) = rsc.args;
                 SyscallResult::Switch(Ok(0), WaitFor::None)
             },
             SC::sched_sleep_ns => {
-                let (time_ns, _, _, _) = rsc.args;
+                let (time_ns, _, _, _, _, _) = rsc.args;
                 log::trace!(
                     "[pid={:2}] sleep_ns {} ({} millis)",
                     pid,
@@ -224,7 +224,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::ipc_subscribe => {
-                let (filter_len, filter_ptr, flags, _) = rsc.args;
+                let (filter_len, filter_ptr, flags, _, _, _) = rsc.args;
                 let Some(flags) = SubscriptionFlags::from_bits(flags) else {
                     return SyscallResult::Terminate(process::ProcessResult::Failed(
                         process::Error::SyscallArgument,
@@ -260,7 +260,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::ipc_unsubscribe => {
-                let (sub_id, _, _, _) = rsc.args;
+                let (sub_id, _, _, _, _, _) = rsc.args;
                 let sub_id = ipc::SubscriptionId::from_u64(sub_id);
 
                 log::debug!("[pid={:2}] ipc_unsubscribe {:?}", pid, sub_id);
@@ -271,7 +271,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 SyscallResult::Continue(Ok(0))
             },
             SC::ipc_publish => {
-                let (topic_len, topic_ptr, data_len, data_ptr) = rsc.args;
+                let (topic_len, topic_ptr, data_len, data_ptr, _, _) = rsc.args;
                 let topic_len = try_len!(topic_len);
                 let topic_ptr = VirtAddr::new(topic_ptr);
                 let data_len = try_len!(data_len);
@@ -309,7 +309,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::ipc_deliver => {
-                let (topic_len, topic_ptr, data_len, data_ptr) = rsc.args;
+                let (topic_len, topic_ptr, data_len, data_ptr, _, _) = rsc.args;
                 let topic_len = try_len!(topic_len);
                 let topic_ptr = VirtAddr::new(topic_ptr);
                 let data_len = try_len!(data_len);
@@ -365,7 +365,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::ipc_deliver_reply => {
-                let (topic_len, topic_ptr, data_len, data_ptr) = rsc.args;
+                let (topic_len, topic_ptr, data_len, data_ptr, _, _) = rsc.args;
                 let topic_len = try_len!(topic_len);
                 let topic_ptr = VirtAddr::new(topic_ptr);
                 let data_len = try_len!(data_len);
@@ -407,7 +407,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::ipc_receive => {
-                let (sub_id, buf_len, buf_ptr, _) = rsc.args;
+                let (sub_id, buf_len, buf_ptr, _, _, _) = rsc.args;
                 let sub_id = ipc::SubscriptionId::from_u64(sub_id);
                 let buf_len = try_len!(buf_len);
                 let buf_ptr = VirtAddr::new(buf_ptr);
@@ -451,7 +451,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::ipc_acknowledge => {
-                let (sub_id, ack_id, positive, _) = rsc.args;
+                let (sub_id, ack_id, positive, _, _, _) = rsc.args;
                 let sub_id = ipc::SubscriptionId::from_u64(sub_id);
                 let ack_id = ipc::AcknowledgeId::from_u64(ack_id);
                 let positive = positive != 0;
@@ -473,7 +473,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 SyscallResult::Continue(Ok(0))
             },
             SC::ipc_select => {
-                let (subs_len, subs, nonblocking, _) = rsc.args;
+                let (subs_len, subs, nonblocking, _, _, _) = rsc.args;
 
                 if subs_len == 0 {
                     return SyscallResult::Continue(Err(ErrorCode::empty_list_argument.into()));
@@ -517,7 +517,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::kernel_log_read => {
-                let (buf_len, buf_ptr, _, _) = rsc.args;
+                let (buf_len, buf_ptr, _, _, _, _) = rsc.args;
                 let buf_len = try_len!(buf_len);
                 let buf_ptr = VirtAddr::new(buf_ptr);
                 if let Some((_area, slice)) = unsafe { process.memory_slice_mut(buf_ptr, buf_len) }
@@ -531,7 +531,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::irq_set_handler => {
-                let (_ird, _image_len, _image_ptr, _) = rsc.args;
+                let (_ird, _image_len, _image_ptr, _, _, _) = rsc.args;
                 todo!();
                 // let image_len = try_len!(image_len);
                 // let image_ptr = VirtAddr::new(image_ptr);
@@ -557,7 +557,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 use d7abi::MemoryProtectionFlags as PFlags;
                 use x86_64::structures::paging::page_table::PageTableFlags;
 
-                let (len, phys_addr, virt_addr, flags) = rsc.args;
+                let (len, phys_addr, virt_addr, flags, _, _) = rsc.args;
                 let phys_addr = PhysAddr::new(phys_addr);
                 let virt_addr = VirtAddr::new(virt_addr);
 
@@ -628,7 +628,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 SyscallResult::Continue(Ok(0))
             },
             SC::dma_allocate => {
-                let (len, _, _, _) = rsc.args;
+                let (len, _, _, _, _, _) = rsc.args;
                 assert!(len != 0); // TODO: client error
                 log::debug!("[pid={:2}] dma_allocate len={}", pid, len);
                 let mut dma_a = memory::dma_allocator::DMA_ALLOCATOR.lock();
@@ -643,7 +643,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
             SC::mem_alloc => {
                 use d7abi::MemoryProtectionFlags as PFlags;
 
-                let (area_len, area_ptr, flags, _) = rsc.args;
+                let (area_len, area_ptr, flags, _, _, _) = rsc.args;
                 let area_len = area_len as usize;
                 let area_ptr = VirtAddr::new(area_ptr);
 
@@ -668,7 +668,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::mem_dealloc => {
-                let (area_len, area_ptr, _, _) = rsc.args;
+                let (area_len, area_ptr, _, _, _, _) = rsc.args;
                 let area_len = area_len as usize;
                 let area_ptr = VirtAddr::new(area_ptr);
 
@@ -722,11 +722,13 @@ pub fn handle_syscall(pid: ProcessId) -> SyscallResultAction {
     let reg_rdi: u64 = unsafe { process.read_stack_u64(5) };
     let reg_rsi: u64 = unsafe { process.read_stack_u64(4) };
     let reg_rdx: u64 = unsafe { process.read_stack_u64(3) };
-    let reg_rcx: u64 = unsafe { process.read_stack_u64(2) };
+    let reg_r8: u64 = unsafe { process.read_stack_u64(6) };
+    let reg_r9: u64 = unsafe { process.read_stack_u64(7) };
+    let reg_r10: u64 = unsafe { process.read_stack_u64(8) };
 
     let rsc = RawSyscall {
         routine: reg_rax,
-        args: (reg_rdi, reg_rsi, reg_rdx, reg_rcx),
+        args: (reg_rdi, reg_rsi, reg_rdx, reg_r8, reg_r9, reg_r10),
     };
     log::trace!(
         "[pid={:2}] <= {:?} ",
@@ -736,19 +738,20 @@ pub fn handle_syscall(pid: ProcessId) -> SyscallResultAction {
     let res = syscall(&mut sched, &mut process, rsc);
     log::trace!("[pid={:2}] => {:?} ", pid, res);
 
-    // Write result register values into the process stack
+    // Write result register values into the process stack.
+    // rax: success flag, rdi/rsi/rdx: return values (or error code in rdi).
+    // Only a single return value is produced for now; rsi and rdx are zeroed
+    // so that the argument values passed in them don't leak back as results.
     if let SyscallResult::Continue(r) | SyscallResult::Switch(r, _) = res {
+        let (success, value) = match r {
+            Ok(v) => (1, v),
+            Err(e) => (0, e),
+        };
         unsafe {
-            match r {
-                Ok(v) => {
-                    process.write_stack_u64(0, 1); // Success
-                    process.write_stack_u64(5, v); // Value
-                },
-                Err(v) => {
-                    process.write_stack_u64(0, 0); // Error
-                    process.write_stack_u64(5, v); // Value
-                },
-            }
+            process.write_stack_u64(0, success); // rax
+            process.write_stack_u64(5, value); // rdi
+            process.write_stack_u64(4, 0); // rsi
+            process.write_stack_u64(3, 0); // rdx
         }
     }
 

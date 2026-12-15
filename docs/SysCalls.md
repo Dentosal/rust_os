@@ -62,11 +62,15 @@ rax      | Routine number
 rdi      | Argument 1
 rsi      | Argument 2
 rdx      | Argument 3
-rcx      | Argument 4
+r8       | Argument 4
+r9       | Argument 5
+r10      | Argument 6
 
 ## Return structure
 
 Register | Description
 ---------|-------------
 rax      | Success? Boolean
-rdi      | Return value
+rdi      | Return value 1, or error code on failure
+rsi      | Return value 2 (zero if unused)
+rdx      | Return value 3 (zero if unused)

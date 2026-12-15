@@ -11,36 +11,41 @@ use d7abi::{
 pub use d7abi::{ipc::SubscriptionFlags, MemoryProtectionFlags, SyscallErrorCode};
 
 macro_rules! syscall {
-    ($n:expr; $a0:expr, $a1:expr, $a2:expr, $a3:expr) => {
-        syscall($n as u64, ($a0, $a1, $a2, $a3))
+    ($n:expr; $a0:expr, $a1:expr, $a2:expr, $a3:expr, $a4:expr, $a5:expr) => {
+        syscall($n as u64, ($a0, $a1, $a2, $a3, $a4, $a5))
     };
-    ($n:expr; $a0:expr, $a1:expr, $a2:expr) => {syscall!($n; $a0, $a1, $a2, 0)};
-    ($n:expr; $a0:expr, $a1:expr) => {syscall!($n; $a0, $a1, 0, 0)};
-    ($n:expr; $a0:expr) => {syscall!($n; $a0, 0, 0, 0)};
-    ($n:expr) => {syscall!($n; 0, 0, 0, 0)};
+    ($n:expr; $a0:expr, $a1:expr, $a2:expr, $a3:expr, $a4:expr) => {syscall!($n; $a0, $a1, $a2, $a3, $a4, 0)};
+    ($n:expr; $a0:expr, $a1:expr, $a2:expr, $a3:expr) => {syscall!($n; $a0, $a1, $a2, $a3, 0, 0)};
+    ($n:expr; $a0:expr, $a1:expr, $a2:expr) => {syscall!($n; $a0, $a1, $a2, 0, 0, 0)};
+    ($n:expr; $a0:expr, $a1:expr) => {syscall!($n; $a0, $a1, 0, 0, 0, 0)};
+    ($n:expr; $a0:expr) => {syscall!($n; $a0, 0, 0, 0, 0, 0)};
+    ($n:expr) => {syscall!($n; 0, 0, 0, 0, 0, 0)};
 }
 
 pub type SyscallResult<T> = Result<T, SyscallErrorCode>;
 
 /// # Safety
 /// Allows any unsafe system call to be called, and doesn't protect from invalid arguments.
-pub unsafe fn syscall(number: u64, args: (u64, u64, u64, u64)) -> SyscallResult<u64> {
+pub unsafe fn syscall(number: u64, args: (u64, u64, u64, u64, u64, u64)) -> SyscallResult<(u64, u64, u64)> {
     let mut success: u64;
-    let mut result: u64;
+    let (r0, r1, r2): (u64, u64, u64);
 
     asm!("int 0xd7",
         inout("rax") number => success,
-        inout("rdi") args.0 => result,
-        in("rsi") args.1,
-        in("rdx") args.2,
-        in("rcx") args.3,
+        inout("rdi") args.0 => r0,
+        inout("rsi") args.1 => r1,
+        inout("rdx") args.2 => r2,
+        in("r8") args.3,
+        in("r9") args.4,
+        in("r10") args.5,
     );
 
     if success == 1 {
-        Ok(result)
+        Ok((r0, r1, r2))
     } else if success == 0 {
-        Err(SyscallErrorCode::try_from(result)
-            .unwrap_or_else(|_| panic!("System call: invalid error code {}", result)))
+        let errcode = r0;
+        Err(SyscallErrorCode::try_from(errcode)
+            .unwrap_or_else(|_| panic!("System call: invalid error code {}", errcode)))
     } else {
         panic!("System call: invalid boolean for success {}", success);
     }
@@ -58,7 +63,7 @@ pub fn exit(return_code: u64) -> ! {
 
 /// This system call never fails
 pub fn get_pid() -> ProcessId {
-    ProcessId::from_u64(unsafe { syscall!(SyscallNumber::get_pid).unwrap() })
+    ProcessId::from_u64(unsafe { syscall!(SyscallNumber::get_pid).unwrap().0 })
 }
 
 /// This system call never fails
@@ -87,14 +92,14 @@ pub fn exec(image: &[u8], args: &[&str]) -> SyscallResult<ProcessId> {
 
     unsafe {
         Ok(ProcessId::from_u64(
-            syscall!(SyscallNumber::exec; len, slice, args_raw.len() as u64, args_raw.as_ptr() as u64)?,
+            syscall!(SyscallNumber::exec; len, slice, args_raw.len() as u64, args_raw.as_ptr() as u64)?.0,
         ))
     }
 }
 
 /// Access kernel entropy pool
 pub fn random(seed: u64) -> u64 {
-    unsafe { syscall!(SyscallNumber::random; seed).expect("random returned an error") }
+    unsafe { syscall!(SyscallNumber::random; seed).expect("random returned an error").0 }
 }
 
 /// This system call never fails, and does not return anything
@@ -116,7 +121,8 @@ pub fn ipc_subscribe(filter: &str, flags: SubscriptionFlags) -> SyscallResult<Su
             SyscallNumber::ipc_subscribe;
             len, slice,
             flags.bits()
-        )?))
+        )?
+        .0))
     }
 }
 
@@ -181,7 +187,7 @@ pub fn ipc_receive(sub_id: SubscriptionId, buf: &mut [u8]) -> SyscallResult<usiz
             sub_id.as_u64(),
             buf.len() as u64, buf.as_ptr() as u64
         )
-        .map(|count| count as usize)
+        .map(|(count, _, _)| count as usize)
     }
 }
 
@@ -212,7 +218,8 @@ pub fn ipc_select(sub_ids: &[SubscriptionId], nonblocking: bool) -> SyscallResul
             sub_ids.len() as u64,
             sub_ids.as_ptr() as u64,
             nonblocking as u64
-        )? as usize)
+        )?
+        .0 as usize)
     }
 }
 
@@ -227,7 +234,8 @@ pub fn kernel_log_read(buffer: &mut [u8]) -> SyscallResult<usize> {
             SyscallNumber::kernel_log_read;
             buffer.len() as u64,
             buffer.as_ptr() as u64
-        )? as usize)
+        )?
+        .0 as usize)
     }
 }
 
@@ -267,7 +275,8 @@ pub unsafe fn mmap_physical(
         phys_addr.as_u64(),
         virt_addr.as_u64(),
         flags.bits() as u64
-    )? as *mut u8)
+    )?
+    .0 as *mut u8)
 }
 
 /// Allocate DMA-accessible region of the physical memory.
@@ -282,6 +291,7 @@ pub fn dma_allocate(len: u64) -> SyscallResult<PhysAddr> {
             SyscallNumber::dma_allocate;
             len
         )?
+        .0
     }))
 }
 

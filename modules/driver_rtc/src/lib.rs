@@ -6,10 +6,13 @@
 extern crate alloc;
 extern crate libd7;
 
+use alloc::boxed::Box;
 use core::arch::asm;
 use cpuio::UnsafePort;
-use libd7::time::chrono::{NaiveDate, NaiveDateTime};
-use libd7::{ipc, select};
+
+use d7_daemon_service_api::{ROUTING_LOOKUP, RoutingClient};
+use d7_driver_rtc_api::{RtcDateTime, RtcServerBuilder};
+use libd7::{bootstrap, select};
 
 const NMI_DISABLE_BIT: u8 = 1 << 7;
 const PORT_REGSEL: u16 = 0x70;
@@ -111,10 +114,10 @@ impl TimeRegisterSnapshot {
 }
 
 /// https://wiki.osdev.org/CMOS#Getting_Current_Date_and_Time_from_RTC
-/// Timezone of RTC is not known, so this returns `NaiveDateTime`.
+/// Timezone of RTC is not known, so the result is naive.
 /// On some platforms (notably emulators) it is knwon, so...
 /// TODO: if timezone is known, include it in the result
-fn get_current_time(config: (Mode, HoursMode)) -> NaiveDateTime {
+fn get_current_time(config: (Mode, HoursMode)) -> RtcDateTime {
     log::debug!("Reading RTC value");
     // Do the reading in a tight loop with interrupts disabled,
     // to make sure we read the value consistently, even when
@@ -153,9 +156,16 @@ fn get_current_time(config: (Mode, HoursMode)) -> NaiveDateTime {
         100 * (t.maybe_century as u16) + (t.year_last_digits as u16)
     };
 
-    NaiveDate::from_ymd_opt(year as i32, t.month as u32, t.day as u32)
-        .and_then(|d| d.and_hms_opt(t.hours as u32, t.minutes as u32, t.seconds as u32))
-        .expect("RTC: invalid date/time")
+    let result = RtcDateTime {
+        year,
+        month: t.month,
+        day: t.day,
+        hours: t.hours,
+        minutes: t.minutes,
+        seconds: t.seconds,
+    };
+    assert!(result.to_chrono().is_some(), "RTC: invalid date/time");
+    result
 }
 
 #[unsafe(no_mangle)]
@@ -165,19 +175,37 @@ fn main() -> ! {
     let config = read_config();
 
     log::trace!("RTC clock configuration {:?}", config);
-    log::trace!("RTC time on startup {}", get_current_time(config));
+    log::trace!(
+        "RTC time on startup {:?}",
+        get_current_time(config).to_chrono()
+    );
 
-    // Subscribe to read requests
-    let read_time: ipc::Server<(), NaiveDateTime> = ipc::Server::exact("rtc/read").unwrap();
+    // Read requests
+    let rtc = RtcServerBuilder {
+        read: Box::new(move || get_current_time(config)),
+    }
+    .start();
 
-    // Inform serviced that we are running.
-    libd7::service::register("driver_rtc", false);
+    // Port "driver_rtc/rtc" for clients.
+    // A public sender, as each user connects with it for a sender of its own.
+    let routing = bootstrap::srv_dir()
+        .expect("No service directory")
+        .lookup(ROUTING_LOOKUP)
+        .expect("call to lookup failed")
+        .expect("Routing sender not available");
+    let routing = RoutingClient::connect(routing).expect("Connecting to routing failed");
+    routing
+        .register_port("rtc", rtc.make_public_client())
+        .expect("call to register_port failed")
+        .expect("Registering port rtc failed");
+
+    log::debug!("RTC driver running");
 
     loop {
         select! {
-            one(read_time) => {
-                // Ignore errors
-                let _ = read_time.handle(|()| Ok(get_current_time(config)));
+            one(rtc.receiver()) => match rtc.receiver().receive() {
+                Ok((data, caps, badge)) => rtc.on_message(data, caps, badge),
+                Err(err) => log::warn!("Receiving from clients failed: {:?}", err),
             }
         }
     }

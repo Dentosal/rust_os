@@ -16,6 +16,8 @@ panic = "abort"
 
 [dependencies]
 log = "0.4"
+d7_daemon_service_api = { path = "../daemon_service_api" }
+d7_driver_rtc_api = { path = "../driver_rtc_api" }
 spin = "0.9"
 bitflags = "2"
 

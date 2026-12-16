@@ -1,0 +1,344 @@
+//! Roundtrip tests: unpacking a packed value gives the same value back,
+//! consuming exactly the packed data and auxiliary items.
+//!
+//! Uses [`Token`] as the auxiliary item type, standing in for libd7's
+//! `RawCapability`, which can't be built on the host.
+
+use std::fmt::Debug;
+
+use d7rpc::{
+    RpcTransferFormat, UnpackConfig,
+    error::{PackError, UnpackError},
+    io::{Bounded, SliceWriter},
+};
+use proptest::prelude::*;
+
+/// Test auxiliary item, standing in for a capability
+#[derive(Debug, Clone, PartialEq)]
+struct Token(u32);
+d7rpc::impl_auxiliary!(Token);
+
+/// A second auxiliary item type, to check that plain data works with any
+#[derive(Debug, Clone, PartialEq)]
+struct OtherToken;
+d7rpc::impl_auxiliary!(OtherToken);
+
+/// Pack into growing buffers
+fn pack<T: RpcTransferFormat<Token>>(value: T) -> (Vec<u8>, Vec<Token>) {
+    let mut data = Vec::new();
+    let mut aux = Vec::new();
+    value.pack(&mut data, &mut aux).expect("packing into a Vec cannot fail");
+    (data, aux)
+}
+
+/// Unpack, requiring that all data and auxiliary items were consumed
+fn unpack<T: RpcTransferFormat<Token>>(
+    data: &[u8], aux: Vec<Token>, config: &UnpackConfig,
+) -> Result<T, UnpackError> {
+    let mut data_src = data;
+    let mut aux_src = aux.into_iter();
+    let value = T::unpack(&mut data_src, &mut aux_src, config)?;
+    assert!(data_src.is_empty(), "{} bytes left over", data_src.len());
+    assert_eq!(aux_src.len(), 0, "auxiliary items left over");
+    Ok(value)
+}
+
+fn roundtrip<T: RpcTransferFormat<Token> + Clone + PartialEq + Debug>(value: T) {
+    let (data, aux) = pack(value.clone());
+    let unpacked: T = unpack(&data, aux, &UnpackConfig::default()).expect("unpack failed");
+    assert_eq!(unpacked, value);
+}
+
+// ---- Derived types ----
+
+#[derive(RpcTransferFormat, Debug, Clone, PartialEq)]
+struct Named {
+    a: u32,
+    b: String,
+    c: Vec<i16>,
+}
+
+#[derive(RpcTransferFormat, Debug, Clone, PartialEq)]
+struct Tuple(u8, (u64, i128));
+
+#[derive(RpcTransferFormat, Debug, Clone, PartialEq)]
+struct Unit;
+
+#[derive(RpcTransferFormat, Debug, Clone, PartialEq)]
+struct Generic<T> {
+    items: Vec<T>,
+}
+
+#[derive(RpcTransferFormat, Debug, Clone, PartialEq)]
+enum Enum<T> {
+    A,
+    B(u32, String),
+    C { x: T, named: Named },
+    D(Unit, Tuple),
+}
+
+#[derive(RpcTransferFormat, Debug, Clone, PartialEq)]
+struct WithAux {
+    id: u32,
+    first: Token,
+    rest: Vec<Token>,
+}
+
+/// Only usable with `Token`, but generic code can still be derived
+#[derive(RpcTransferFormat, Debug, Clone, PartialEq)]
+enum MaybeAux<T> {
+    None,
+    Some(T, Token),
+}
+
+prop_compose! {
+    fn named()(a: u32, b: String, c: Vec<i16>) -> Named {
+        Named { a, b, c }
+    }
+}
+
+prop_compose! {
+    fn tuple()(a: u8, b: u64, c: i128) -> Tuple {
+        Tuple(a, (b, c))
+    }
+}
+
+fn enum_value() -> impl Strategy<Value = Enum<u64>> {
+    prop_oneof![
+        Just(Enum::A),
+        (any::<u32>(), any::<String>()).prop_map(|(n, s)| Enum::B(n, s)),
+        (any::<u64>(), named()).prop_map(|(x, named)| Enum::C { x, named }),
+        tuple().prop_map(|t| Enum::D(Unit, t)),
+    ]
+}
+
+
+proptest! {
+    // ---- Builtin impls ----
+
+    #[test]
+    fn integers(a: u8, b: u16, c: u32, d: u64, e: u128) {
+        roundtrip(a);
+        roundtrip(b);
+        roundtrip(c);
+        roundtrip(d);
+        roundtrip(e);
+    }
+
+    #[test]
+    fn signed_integers(a: i8, b: i16, c: i32, d: i64, e: i128) {
+        roundtrip(a);
+        roundtrip(b);
+        roundtrip(c);
+        roundtrip(d);
+        roundtrip(e);
+    }
+
+    #[test]
+    fn strings(s: String) {
+        roundtrip(s);
+    }
+
+    #[test]
+    fn vecs(bytes: Vec<u8>, words: Vec<u64>, strings: Vec<String>, nested: Vec<Vec<i32>>) {
+        roundtrip(bytes);
+        roundtrip(words);
+        roundtrip(strings);
+        roundtrip(nested);
+    }
+
+    #[test]
+    fn tuples(a: (u8,), b: (u16, String), c: (u32, (i64, Vec<u8>), String)) {
+        roundtrip(());
+        roundtrip(a);
+        roundtrip(b);
+        roundtrip(c);
+    }
+
+    // ---- Derived impls ----
+
+    #[test]
+    fn derived_structs(n in named(), t in tuple(), items: Vec<String>) {
+        roundtrip(n);
+        roundtrip(t);
+        roundtrip(Unit);
+        roundtrip(Generic { items });
+    }
+
+    #[test]
+    fn derived_enums(e in enum_value()) {
+        roundtrip(e);
+    }
+
+    // ---- Auxiliary items ----
+
+    #[test]
+    fn auxiliary_keep_order(id: u32, first: u32, rest: Vec<u32>) {
+        let value = WithAux { id, first: Token(first), rest: rest.iter().copied().map(Token).collect() };
+        let (data, aux) = pack(value.clone());
+
+        // Items go to the auxiliary stream in field order, not into the data
+        let expected: Vec<Token> = core::iter::once(first).chain(rest).map(Token).collect();
+        prop_assert_eq!(&aux, &expected);
+        prop_assert_eq!(data.len(), 4 + 8, "only id and the length of rest");
+
+        roundtrip(value);
+    }
+
+    #[test]
+    fn auxiliary_in_generic_enum(x: Vec<String>, token: u32, some: bool) {
+        roundtrip(if some { MaybeAux::Some(x, Token(token)) } else { MaybeAux::None });
+    }
+
+    /// Plain data implements the format for every auxiliary type
+    #[test]
+    fn plain_data_any_auxiliary(n in named()) {
+        let mut data = Vec::new();
+        n.clone().pack(&mut data, &mut Vec::<OtherToken>::new()).unwrap();
+        let mut data_src: &[u8] = &data;
+        let unpacked = <Named as RpcTransferFormat<OtherToken>>::unpack(
+            &mut data_src, &mut core::iter::empty(), &UnpackConfig::default(),
+        ).unwrap();
+        prop_assert_eq!(unpacked, n);
+    }
+
+    #[test]
+    fn missing_auxiliary_fails(id: u32, token: u32) {
+        let (data, _aux) = pack(WithAux { id, first: Token(token), rest: Vec::new() });
+        let mut data_src: &[u8] = &data;
+        let result = <WithAux as RpcTransferFormat<Token>>::unpack(
+            &mut data_src, &mut core::iter::empty(), &UnpackConfig::default(),
+        );
+        prop_assert!(matches!(result, Err(UnpackError::AuxiliaryEmpty)));
+    }
+
+    // ---- Malformed input ----
+
+    /// Every strict prefix of a message is rejected
+    #[test]
+    fn truncated_data_fails(e in enum_value(), cut: prop::sample::Index) {
+        let (data, _caps) = pack(e);
+        let len = cut.index(data.len());
+        let mut data_src = &data[..len];
+        let result = <Enum<u64> as RpcTransferFormat<Token>>::unpack(
+            &mut data_src, &mut core::iter::empty(), &UnpackConfig::default(),
+        );
+        prop_assert!(matches!(result, Err(UnpackError::DataEmpty)));
+    }
+
+    #[test]
+    fn invalid_variant_fails(index in 4u32..) {
+        let (data, caps) = pack(index);
+        let result = unpack::<Enum<u64>>(&data, caps, &UnpackConfig::default());
+        prop_assert!(matches!(result, Err(UnpackError::InvalidVariant)));
+    }
+
+    #[test]
+    fn invalid_utf8_fails(bytes in any::<Vec<u8>>().prop_filter("must be invalid UTF-8", |b| std::str::from_utf8(b).is_err())) {
+        // Same encoding as Vec<u8>
+        let (data, caps) = pack(bytes);
+        let result = unpack::<String>(&data, caps, &UnpackConfig::default());
+        prop_assert!(matches!(result, Err(UnpackError::InvalidUtf8)));
+    }
+
+    /// Length prefixes over the allocation limit are rejected before allocating
+    #[test]
+    fn allocation_limit(len in 1u64..1024, limit in 0usize..8192) {
+        let (data, _caps) = pack(len);
+        let config = UnpackConfig { allocation_limit: limit };
+        let mut data_src: &[u8] = &data;
+        let result = <Vec<u64> as RpcTransferFormat<Token>>::unpack(&mut data_src, &mut core::iter::empty(), &config);
+        let fits = len * 8 <= limit as u64;
+        if fits {
+            // Length accepted, but the items are missing
+            prop_assert!(matches!(result, Err(UnpackError::DataEmpty)), "{:?}", result);
+        } else {
+            prop_assert!(matches!(result, Err(UnpackError::AllocationLimit)), "{:?}", result);
+        }
+    }
+
+    // ---- Sinks ----
+
+    #[test]
+    fn slice_writer_matches_vec(n in named(), extra in 0usize..16) {
+        let (expected, _caps) = pack(n.clone());
+        let mut buffer = vec![0u8; expected.len() + extra];
+        let mut writer = SliceWriter::new(&mut buffer);
+        n.pack(&mut writer, &mut Vec::<Token>::new()).unwrap();
+        prop_assert_eq!(writer.written(), &expected[..]);
+    }
+
+    #[test]
+    fn slice_writer_too_small_fails(n in named()) {
+        let (expected, _caps) = pack(n.clone());
+        prop_assume!(!expected.is_empty());
+        let mut buffer = vec![0u8; expected.len() - 1];
+        let mut writer = SliceWriter::new(&mut buffer);
+        prop_assert!(matches!(n.pack(&mut writer, &mut Vec::<Token>::new()), Err(PackError::DataFull)));
+    }
+
+    #[test]
+    fn bounded_data(n in named(), limit in 0usize..256) {
+        let (expected, _caps) = pack(n.clone());
+        let mut sink = Bounded::new(Vec::new(), limit);
+        let result = n.pack(&mut sink, &mut Vec::<Token>::new());
+        if expected.len() <= limit {
+            prop_assert!(result.is_ok());
+            prop_assert_eq!(sink.into_inner(), expected);
+        } else {
+            prop_assert!(matches!(result, Err(PackError::DataFull)));
+        }
+    }
+
+    /// The item that doesn't fit is given back, not dropped
+    #[test]
+    fn bounded_auxiliary_return_overflow(ids in prop::collection::vec(any::<u32>(), 1..16), limit in 0usize..16) {
+        prop_assume!(limit < ids.len());
+        let tokens: Vec<Token> = ids.iter().copied().map(Token).collect();
+        let mut sink = Bounded::new(Vec::new(), limit);
+        let result = tokens.clone().pack(&mut Vec::new(), &mut sink);
+        match result {
+            Err(PackError::AuxiliaryFull(returned)) => prop_assert_eq!(&returned, &tokens[limit]),
+            other => prop_assert!(false, "expected AuxiliaryFull, got {:?}", other),
+        }
+        prop_assert_eq!(&sink.into_inner()[..], &tokens[..limit]);
+    }
+}
+
+// ---- Recursive types ----
+
+#[derive(RpcTransferFormat, Debug, Clone, PartialEq)]
+struct Tree {
+    value: u32,
+    children: Vec<Tree>,
+}
+
+#[derive(RpcTransferFormat, Debug, Clone, PartialEq)]
+enum List {
+    Nil,
+    Cons(Token, Vec<Self>),
+}
+
+fn tree() -> impl Strategy<Value = Tree> {
+    any::<u32>()
+        .prop_map(|value| Tree { value, children: Vec::new() })
+        .prop_recursive(4, 32, 4, |inner| {
+            (any::<u32>(), prop::collection::vec(inner, 0..4))
+                .prop_map(|(value, children)| Tree { value, children })
+        })
+}
+
+fn list() -> impl Strategy<Value = List> {
+    Just(List::Nil).prop_recursive(4, 32, 4, |inner| {
+        (any::<u32>(), prop::collection::vec(inner, 0..4))
+            .prop_map(|(t, rest)| List::Cons(Token(t), rest))
+    })
+}
+
+proptest! {
+    #[test]
+    fn recursive_types(t in tree(), l in list()) {
+        roundtrip(t);
+        roundtrip(l);
+    }
+}

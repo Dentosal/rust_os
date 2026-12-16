@@ -15,6 +15,10 @@ panic = "abort"
 panic = "abort"
 
 [dependencies]
+log = "0.4"
+d7_daemon_console_api = { path = "../daemon_console_api" }
+d7_daemon_service_api = { path = "../daemon_service_api" }
+d7_init_api = { path = "../init_api" }
 volatile = "0.2.6"
 unicode-segmentation = "1.6.0"
 

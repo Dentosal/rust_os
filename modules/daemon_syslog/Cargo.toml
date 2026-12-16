@@ -16,6 +16,7 @@ panic = "abort"
 
 [dependencies]
 log = "0.4"
+d7_daemon_console_api = { path = "../daemon_console_api" }
 
 [dependencies.serde]
 version = "1.0"

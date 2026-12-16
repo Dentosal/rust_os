@@ -15,13 +15,20 @@ extern crate alloc;
 #[macro_use]
 extern crate libd7;
 
-use alloc::string::String;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::cell::RefCell;
+use core::ptr::NonNull;
+use core::slice;
 use hashbrown::HashSet;
 
+use d7_daemon_console_api::{
+    CONSOLE_COUNT, CONSOLE_KERNEL_LOG, ConsoleServerBuilder, KeyboardInputServerBuilder,
+};
+use d7_daemon_service_api::{ROUTING_LOOKUP, RoutingClient};
 use libd7::{
-    ipc::{self, protocol::keyboard::KeyboardEvent},
-    select,
+    VirtAddr, bootstrap, d7abi::MemoryProtectionFlags,
+    d7abi::ipc::protocol::keyboard::KeyboardEvent, select, syscall,
 };
 
 mod keyboard;
@@ -31,22 +38,69 @@ mod virtual_console;
 use self::keyboard::Keyboard;
 use self::virtual_console::VirtualConsole;
 
-struct Console {
-    device: VirtualConsole,
-    sub_print: ipc::ReliableSubscription<String>,
+/// Read a file from the initrd, through init
+fn fetch_initrd_file(path: &str) -> Option<Vec<u8>> {
+    let srv_dir = bootstrap::srv_dir().unwrap();
+    let initrd = srv_dir
+        .lookup("init/initrd")
+        .expect("call to lookup failed")
+        .expect("initrd service not found");
+    let client =
+        d7_init_api::InitRDClient::connect_public(&initrd).expect("initrd connection failed");
+
+    let (len, cap) = client.read(path).expect("initrd messaging failed")?;
+    let len = len as usize;
+
+    let vp = VirtAddr::new(0x3000_0000_0000); // HACK
+    unsafe {
+        syscall::mem_map(&cap, vp, MemoryProtectionFlags::READ).unwrap();
+        let contents = slice::from_raw_parts(vp.as_ptr::<u8>(), len).to_vec();
+        syscall::mem_unmap(&cap).unwrap();
+        Some(contents)
+    }
 }
-impl Console {
-    pub fn new(name: &str) -> Self {
-        Self {
-            device: VirtualConsole::new(),
-            sub_print: ipc::ReliableSubscription::exact(&format!("console/{}", name)).unwrap(),
+
+struct State {
+    consoles: Vec<VirtualConsole>,
+    active_index: usize,
+    keyboard: Keyboard,
+    vga_buffer: NonNull<vga::Buffer>,
+}
+impl State {
+    fn write(&mut self, console: u8, text: &str) {
+        let index = console as usize;
+        let Some(console) = self.consoles.get_mut(index) else {
+            log::warn!("Write to unknown console {}", index);
+            return;
+        };
+        console.output.write_str(text.as_bytes());
+        if index == self.active_index {
+            console.render(&mut self.vga_buffer);
         }
     }
 
-    pub fn receive_print(&mut self) {
-        let (ack_ctx, message) = self.sub_print.receive().unwrap();
-        self.device.output.write_str(message.as_bytes());
-        ack_ctx.ack().unwrap();
+    fn keyboard_event(&mut self, event: KeyboardEvent) {
+        let action = self.keyboard.process_event(event);
+
+        let mut mods_ctrl = HashSet::new();
+        mods_ctrl.insert(d7keymap::KeySymbol::new("LeftCtrl"));
+        if let self::keyboard::EventAction::Unmatched(k, mods) = &action {
+            if mods == &mods_ctrl {
+                if let Ok(number) = k.as_str().parse::<usize>() {
+                    if number < self.consoles.len() {
+                        self.active_index = number;
+                    }
+                }
+            }
+        }
+
+        if self.active_index != CONSOLE_KERNEL_LOG as usize {
+            self.consoles[self.active_index]
+                .input
+                .keyboard_event(action);
+        }
+
+        self.consoles[self.active_index].render(&mut self.vga_buffer);
     }
 }
 
@@ -54,59 +108,67 @@ impl Console {
 fn main() -> ! {
     println!("Console daemon starting");
 
-    let mut active_index: usize = 0; // Kernel log active by default
-    let mut consoles = vec![
-        Console::new("kernel_log"),
-        Console::new("1"),
-        Console::new("2"),
-        Console::new("3"),
-        Console::new("4"),
-        Console::new("5"),
-        Console::new("6"),
-        Console::new("7"),
-        Console::new("8"),
-        Console::new("9"),
-    ];
+    let keycodes_json = fetch_initrd_file("keycodes.json").expect("keycodes.json missing");
+    let keymap_json = fetch_initrd_file("keymap.json").expect("keymap.json missing");
 
-    let mut keyboard = Keyboard::new();
-    let mut vga_buffer = unsafe { vga::get_hardware_buffer() };
+    let state = RefCell::new(State {
+        consoles: (0..CONSOLE_COUNT).map(|_| VirtualConsole::new()).collect(),
+        active_index: CONSOLE_KERNEL_LOG as usize, // Kernel log active by default
+        keyboard: Keyboard::new(&keycodes_json, &keymap_json),
+        vga_buffer: unsafe { vga::get_hardware_buffer() },
+    });
 
-    consoles[0].device.render(&mut vga_buffer);
+    {
+        let mut s = state.borrow_mut();
+        let s = &mut *s;
+        s.consoles[s.active_index].render(&mut s.vga_buffer);
+    }
 
-    let kbd_sub = ipc::UnreliableSubscription::<KeyboardEvent>::exact("keyboard/event").unwrap();
-    let c_sub_ids: Vec<SubscriptionId> = consoles.iter().map(|c| c.sub_print.sub_id()).collect();
+    // Writers, e.g. syslogd
+    let console = ConsoleServerBuilder {
+        write: Box::new(|console: u8, text: &str| state.borrow_mut().write(console, text)),
+    }
+    .start();
 
-    // Inform the serviced that we are up
-    libd7::service::register("consoled", false);
+    // Keyboard drivers
+    let keyboard = KeyboardInputServerBuilder {
+        event: Box::new(|keycode: u16, release: bool| {
+            state
+                .borrow_mut()
+                .keyboard_event(KeyboardEvent { release, keycode })
+        }),
+    }
+    .start();
+
+    // Ports "consoled/console" and "consoled/keyboard".
+    // Public senders, as each user connects with them for a sender of its own.
+    let routing = bootstrap::srv_dir()
+        .expect("No service directory")
+        .lookup(ROUTING_LOOKUP)
+        .expect("call to lookup failed")
+        .expect("Routing sender not available");
+    let routing = RoutingClient::connect(routing).expect("Connecting to routing failed");
+    for (name, tx) in [
+        ("console", console.make_public_client()),
+        ("keyboard", keyboard.make_public_client()),
+    ] {
+        routing
+            .register_port(name, tx)
+            .expect("call to register_port failed")
+            .unwrap_or_else(|err| panic!("Registering port {} failed: {:?}", name, err));
+    }
+
+    println!("consoled running");
 
     loop {
         select! {
-            any(c_sub_ids) -> c_index => {
-                let console = consoles.get_mut(c_index).unwrap();
-                console.receive_print();
-                if c_index == active_index {
-                    console.device.render(&mut vga_buffer);
-                }
+            one(console.receiver()) => match console.receiver().receive() {
+                Ok((data, caps, badge)) => console.on_message(data, caps, badge),
+                Err(err) => log::warn!("Receiving from writers failed: {:?}", err),
             },
-            one(kbd_sub) => {
-                let event = kbd_sub.receive().unwrap();
-                let action = keyboard.process_event(event);
-
-                let mut mods_ctrl = HashSet::new();
-                mods_ctrl.insert(d7keymap::KeySymbol::new("LeftCtrl"));
-                if let self::keyboard::EventAction::Unmatched(k, mods) = &action {
-                    if mods == &mods_ctrl {
-                        if let Ok(number) = k.as_str().parse::<usize>() {
-                            active_index = number;
-                        }
-                    }
-                }
-
-                if active_index != 0 {
-                    consoles[active_index].device.input.keyboard_event(action);
-                }
-
-                consoles[active_index].device.render(&mut vga_buffer);
+            one(keyboard.receiver()) => match keyboard.receiver().receive() {
+                Ok((data, caps, badge)) => keyboard.on_message(data, caps, badge),
+                Err(err) => log::warn!("Receiving from keyboard failed: {:?}", err),
             }
         }
     }

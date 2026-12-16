@@ -1,9 +1,7 @@
-use alloc::borrow::ToOwned;
-use alloc::vec::Vec;
 use hashbrown::HashSet;
 
 use d7keymap::{KeyAction, KeyCodes, KeyMap, KeySymbol};
-use libd7::ipc::{self, protocol::keyboard::KeyboardEvent};
+use libd7::d7abi::ipc::protocol::keyboard::KeyboardEvent;
 
 pub struct Keyboard {
     keycodes: KeyCodes,
@@ -11,14 +9,10 @@ pub struct Keyboard {
     pub pressed_modifiers: HashSet<KeySymbol>,
 }
 impl Keyboard {
-    pub fn new() -> Self {
-        let keycodes_json: Vec<u8> =
-            ipc::request("initrd/read", "keycodes.json".to_owned()).unwrap();
-        let keymap_json: Vec<u8> = ipc::request("initrd/read", "keymap.json".to_owned()).unwrap();
-
+    pub fn new(keycodes_json: &[u8], keymap_json: &[u8]) -> Self {
         Self {
-            keycodes: serde_json::from_slice(&keycodes_json).unwrap(),
-            keymap: serde_json::from_slice(&keymap_json).unwrap(),
+            keycodes: serde_json::from_slice(keycodes_json).unwrap(),
+            keymap: serde_json::from_slice(keymap_json).unwrap(),
             pressed_modifiers: HashSet::new(),
         }
     }

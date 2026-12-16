@@ -38,6 +38,7 @@
 //! of splitting this trait into separate pack and unpack halves.
 
 #![no_std]
+#![allow(clippy::len_without_is_empty)]
 
 #[cfg(feature = "ipc")]
 use alloc::vec::Vec;

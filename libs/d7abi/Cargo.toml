@@ -12,17 +12,12 @@ panic = "abort"
 panic = "abort"
 
 [dependencies]
-serde-big-array = "0.2.0"       # Big array support for serde
 bitflags = "2"
 
 [dependencies.serde]
 version = "1.0"
 default-features = false
 features = ["alloc", "derive"]
-
-[dependencies.hashbrown]
-version = "0.17"
-features = ["nightly", "inline-more", "serde"]
 
 [dependencies.num_enum]
 git = "https://github.com/Dentosal/num_enum_simplified"

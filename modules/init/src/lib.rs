@@ -2,6 +2,7 @@
 
 #![no_std]
 #![deny(unused_must_use)]
+#![allow(clippy::field_reassign_with_default)]
 
 extern crate alloc;
 
@@ -24,7 +25,7 @@ use libd7::{
 // HACK: hardcoded pages sizes, fix once mem_alloc is neater
 pub const PAGE_SIZE_BYTES: u64 = 0x200_000;
 pub const fn to_pages_round_up(bytes: u64) -> u64 {
-    (bytes + (PAGE_SIZE_BYTES - 1)) / PAGE_SIZE_BYTES
+    bytes.div_ceil(PAGE_SIZE_BYTES)
 }
 
 #[unsafe(no_mangle)]
@@ -45,7 +46,7 @@ fn main() -> ! {
 
     let initrd_service = d7_init_api::InitRDServerBuilder {
         read: Box::new(|filename: &str| -> Option<(u64, RawCapability)> {
-            let Some(data) = initrd.read(&filename) else {
+            let Some(data) = initrd.read(filename) else {
                 log::warn!("Failed to read file {:?}", filename);
                 return None;
             };
@@ -90,7 +91,7 @@ fn main() -> ! {
         .expect("serviced not found on initrd");
 
     let (_serviced_process, serviced_bootstrap) =
-        syscall::exec(&serviced, &[]).expect("Failed to start serviced");
+        syscall::exec(serviced, &[]).expect("Failed to start serviced");
 
     let mut bootstrap = BootstrapSend::default();
     bootstrap.srv_dir = Some(Transfer::Move(srvdir_service.make_client()));

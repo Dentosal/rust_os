@@ -146,7 +146,7 @@ pub const PACKET_SIZE_MAX: usize = 0x600;
 const PACKET_SIZE_MIN: usize = 0x16;
 
 const RX_BUFFER_SIZE: usize = 32768;
-const TX_BUFFER_SIZE: usize = PACKET_SIZE_MAX as usize;
+const TX_BUFFER_SIZE: usize = PACKET_SIZE_MAX;
 
 struct Buffers {
     rx: DMARegion,
@@ -337,8 +337,7 @@ impl RTL8139 {
             // past the end of the alloted space.
             // https://github.com/SerenityOS/serenity/blob/6545a74743ebf7b508dc517a73a647167d3b94f2/Kernel/Net/RTL8139NetworkAdapter.cpp#L356
             let packet_len = (length - 4) as usize;
-            let mut packet_buffer = Vec::with_capacity(packet_len);
-            packet_buffer.set_len(packet_len);
+            let mut packet_buffer = alloc::vec![0u8; packet_len];
             core::ptr::copy(packet_start.add(4), packet_buffer.as_mut_ptr(), packet_len);
 
             // Inform card that this packed has been read
@@ -375,7 +374,7 @@ impl RTL8139 {
     pub fn send(&mut self, packet: &[u8]) {
         log::debug!(" send [length={}]", packet.len());
 
-        if packet.len() > PACKET_SIZE_MAX as usize {
+        if packet.len() > PACKET_SIZE_MAX {
             panic!("RTL8139: packet too large");
         }
 

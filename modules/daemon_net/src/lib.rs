@@ -58,11 +58,13 @@ fn new_socket_id() -> SocketId {
     SocketId::from_u64(NEXT_SOCKET_ID.fetch_add(1, Ordering::SeqCst))
 }
 
+/// Handler for UDP packets to a local address
+type UdpHandler = fn(&mut NetState, ethernet::FrameHeader, ipv4::Header, udp::Packet);
+
 struct NetState {
     pub interfaces: Vec<Interface>,
     pub arp_table: HashMap<Ipv4Addr, MacAddr>,
-    pub udp_handlers:
-        HashMap<SocketAddr, fn(&mut Self, ethernet::FrameHeader, ipv4::Header, udp::Packet)>,
+    pub udp_handlers: HashMap<SocketAddr, UdpHandler>,
 }
 impl NetState {
     pub fn new() -> Self {
@@ -82,7 +84,7 @@ impl NetState {
 
     pub fn interface(&self, mac_addr: MacAddr) -> Option<&Interface> {
         if mac_addr == MacAddr::BROADCAST {
-            return self.interfaces.get(0);
+            return self.interfaces.first();
         }
         self.interfaces
             .iter()
@@ -156,7 +158,7 @@ fn register_nic(mac_addr: MacAddr, nic: Sender) {
 }
 
 pub fn on_packet(packet: &[u8]) {
-    let frame = ethernet::Frame::from_bytes(&packet);
+    let frame = ethernet::Frame::from_bytes(packet);
 
     log::trace!(
         "Received {:?} packet from {:?}",
@@ -204,7 +206,6 @@ pub fn on_packet(packet: &[u8]) {
                         .or(net_state.udp_handlers.get(&addr_any_ip))
                     {
                         handler(&mut net_state, frame.header, ip_packet.header, udp_packet);
-                        return;
                     } else {
                         println!("No UDP handlers assigned for {:?}", addr_exact);
                     }

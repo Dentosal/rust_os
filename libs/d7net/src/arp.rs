@@ -18,7 +18,7 @@ pub struct Packet {
 }
 impl Packet {
     pub fn from_bytes(input: &[u8]) -> Self {
-        assert!(&input[..2] == [0, 1]); // Ethernet only
+        assert!(input[..2] == [0, 1]); // Ethernet only
 
         let hlen = input[4] as usize;
         let plen = input[5] as usize;

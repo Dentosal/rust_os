@@ -132,7 +132,7 @@ impl Client {
                                 dhcp::DhcpOption::Routers(m) => Some(m.clone()),
                                 _ => None,
                             })
-                            .unwrap_or_else(|| Vec::new()),
+                            .unwrap_or_else(Vec::new),
                         dns_servers: payload
                             .options
                             .iter()
@@ -140,7 +140,7 @@ impl Client {
                                 dhcp::DhcpOption::DnsServers(m) => Some(m.clone()),
                                 _ => None,
                             })
-                            .unwrap_or_else(|| Vec::new()),
+                            .unwrap_or_else(Vec::new),
                     });
                 } else if op == dhcp::Op::NAK {
                     todo!("DHCP: failed");

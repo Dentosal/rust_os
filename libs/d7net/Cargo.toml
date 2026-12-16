@@ -3,15 +3,12 @@ name = "d7net"
 version = "0.1.0"
 authors = ["Hannes Karppila <hannes.karppila@gmail.com>"]
 edition = "2018"
+# Keep dev-dependency features (log/std via env_logger) out of no_std builds
+resolver = "2"
 
 [dependencies]
-bitflags = "2"
 d7rpc = { path = "../d7rpc" }
 log = "0.4"
-
-[dependencies.hashbrown]        # HashMap for no_std contexts
-version = "0.17"
-features = ["nightly", "inline-more", "serde"]
 
 [dependencies.serde]            # Serde
 version = "1.0"

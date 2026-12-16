@@ -20,7 +20,7 @@ impl Iterator for Args {
 
         unsafe {
             let arg_len = arg_len(self.index);
-            result = str::from_utf8(slice::from_raw_parts(self.ptr, arg_len as usize)).unwrap();
+            result = str::from_utf8(slice::from_raw_parts(self.ptr, arg_len)).unwrap();
             self.ptr = self.ptr.add(arg_len);
         }
 
@@ -59,9 +59,7 @@ pub fn args() -> Args {
 
         Args {
             index: 0,
-            ptr: cursor
-                .sub(argc * 8)
-                .sub((0..argc).map(|i| len_per_arg(i)).sum()),
+            ptr: cursor.sub(argc * 8).sub((0..argc).map(len_per_arg).sum()),
         }
     }
 }

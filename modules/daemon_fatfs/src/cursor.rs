@@ -76,10 +76,10 @@ impl fatfs::Read for DiskCursor {
 
 impl fatfs::Write for DiskCursor {
     fn write(&mut self, buf: &[u8]) -> Result<usize, DiskCursorIoError> {
-        assert!(buf.len() != 0);
+        assert!(!buf.is_empty());
 
-        let start_is_exact = self.offset % self.disk.sector_size() == 0;
-        let end_is_exact = (self.offset + buf.len()) % self.disk.sector_size() == 0;
+        let start_is_exact = self.offset.is_multiple_of(self.disk.sector_size());
+        let end_is_exact = (self.offset + buf.len()).is_multiple_of(self.disk.sector_size());
 
         let logical_start = (self.sector as usize) * self.disk.sector_size() + self.offset;
         let logical_end = logical_start + buf.len();

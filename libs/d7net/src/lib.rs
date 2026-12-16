@@ -1,6 +1,7 @@
 //! Panics on invalid data
 
 #![cfg_attr(not(test), no_std)]
+#![allow(clippy::vec_init_then_push)]
 
 #[macro_use]
 extern crate alloc;

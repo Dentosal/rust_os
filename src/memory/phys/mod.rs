@@ -67,10 +67,7 @@ impl Allocation {
     pub fn read(&self) -> &[u8] {
         // Safety: tied to the lifetime of self
         unsafe {
-            core::slice::from_raw_parts(
-                self.mapped_start().as_ptr_unchecked(),
-                self.layout.size() as usize,
-            )
+            core::slice::from_raw_parts(self.mapped_start().as_ptr_unchecked(), self.layout.size())
         }
     }
 
@@ -79,7 +76,7 @@ impl Allocation {
         unsafe {
             core::slice::from_raw_parts_mut(
                 self.mapped_start().as_mut_ptr_unchecked(),
-                self.layout.size() as usize,
+                self.layout.size(),
             )
         }
     }

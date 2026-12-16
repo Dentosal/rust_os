@@ -250,7 +250,7 @@ impl AtaPio {
         assert!(drive <= 1);
         assert!(lba < (1 << 28), "LBA64 not supported by the driver yet");
         assert!(
-            data.len() % SECTOR_SIZE == 0,
+            data.len().is_multiple_of(SECTOR_SIZE),
             "Non-exact writes are not supported"
         );
         let sectors = data.len() / SECTOR_SIZE;

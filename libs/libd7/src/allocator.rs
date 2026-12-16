@@ -68,7 +68,7 @@ impl<A> Locked<A> {
     }
 }
 
-unsafe impl<'a> Allocator for Locked<BlockAllocator> {
+unsafe impl Allocator for Locked<BlockAllocator> {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
         let mut ba = self.lock();
 
@@ -116,7 +116,7 @@ unsafe impl<'a> Allocator for Locked<BlockAllocator> {
 
         Ok(NonNull::slice_from_raw_parts(
             unsafe { NonNull::new_unchecked(start_addr as *mut _) },
-            required_size as usize,
+            required_size,
         ))
     }
 

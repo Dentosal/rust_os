@@ -104,7 +104,7 @@ impl Queues {
     }
 
     pub fn give(&mut self, pid: ProcessId, mut s: WaitFor) {
-        s = s.reduce_queues(&self, pid);
+        s = s.reduce_queues(self, pid);
 
         if s == WaitFor::None {
             self.running.push_back(pid);

@@ -2,6 +2,8 @@ use x86_64::{PhysAddr, VirtAddr};
 
 use super::prelude::*;
 
+// Named after `PhysAddr::as_u64` and `VirtAddr::as_u64`, which take `self` too
+#[allow(clippy::wrong_self_convention)]
 pub trait EitherAddr {
     fn as_u64(self) -> u64;
     fn from_u64(_: u64) -> Self;
@@ -30,7 +32,7 @@ pub fn page_align<T: EitherAddr>(address: T, upwards: bool) -> T {
 
 /// Align up or down to page size
 pub fn page_align_u64(address: u64, upwards: bool) -> u64 {
-    if address % Page::SIZE == 0 {
+    if address.is_multiple_of(Page::SIZE) {
         address
     } else if upwards {
         address + Page::SIZE - address % Page::SIZE

@@ -249,7 +249,7 @@ fn init_gdt_and_tss() {
     });
 
     let kernel_cs_desc = gdt::Descriptor::kernel_code_segment();
-    let tss_desc = gdt::Descriptor::tss_segment(&tss);
+    let tss_desc = gdt::Descriptor::tss_segment(tss);
 
     let mut gdt_builder = gdt::create_new();
     let kernel_cs_sel = gdt_builder.add_entry(kernel_cs_desc);

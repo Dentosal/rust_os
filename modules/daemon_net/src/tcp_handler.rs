@@ -290,7 +290,7 @@ impl TcpHandler {
                 }
             }
 
-            log::trace!("User request {:?}", &request);
+            log::trace!("User request {:?}", request);
 
             match request.clone() {
                 Request::Remove => {
@@ -352,7 +352,7 @@ impl TcpHandler {
                     // TODO: if socket has any set, inherit that
                     local: SocketAddr::new(
                         IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-                        (&socket).user_data().local_port,
+                        socket.user_data().local_port,
                     ),
                     remote: Some(socket.remote()),
                 },
@@ -468,7 +468,7 @@ impl TcpHandler {
         if ev.is_empty() {
             return;
         }
-        let events = core::mem::replace(ev, Vec::new());
+        let events = core::mem::take(ev);
 
         let send_error = socket.user_data_mut().send_error.take();
 
@@ -476,7 +476,7 @@ impl TcpHandler {
             log::trace!("Processing event {:?} {:?}", suspend_mode, result);
 
             if let Some(error) = send_error {
-                reply_ctx.reply(Err(error.clone().into()));
+                reply_ctx.reply(Err(error.into()));
                 continue;
             }
 

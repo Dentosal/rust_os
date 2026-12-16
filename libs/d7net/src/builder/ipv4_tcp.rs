@@ -13,6 +13,7 @@ pub struct Builder {
 }
 impl Builder {
     /// TODO: fragmentation support
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         src_ip: Ipv4Addr, dst_ip: Ipv4Addr, src_port: u16, dst_port: u16, sequence: u32,
         ack_number: u32, window_size: u16, flags: tcp::SegmentFlags, payload: Vec<u8>,

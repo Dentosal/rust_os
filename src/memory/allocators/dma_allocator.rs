@@ -9,7 +9,7 @@ const DMA_BLOCK_SIZE: usize = 0x1000;
 const DMA_BLOCKS: usize = round_up_block(DMA_MEMORY_SIZE as usize);
 
 const fn round_up_block(s: usize) -> usize {
-    (s + (DMA_BLOCK_SIZE - 1)) / DMA_BLOCK_SIZE
+    s.div_ceil(DMA_BLOCK_SIZE)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -33,7 +33,7 @@ impl Allocator {
     pub fn allocate(&mut self, size: usize) -> DMARegion {
         assert!(size != 0);
 
-        let size_blocks = round_up_block(size) as usize;
+        let size_blocks = round_up_block(size);
 
         if size_blocks > self.blocks.len() {
             panic!("Not enough of DMA memory");

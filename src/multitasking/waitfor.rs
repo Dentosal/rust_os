@@ -35,10 +35,10 @@ impl WaitFor {
             },
             FirstOf(subevents) => {
                 for e in subevents.iter() {
-                    if let Process(p) = e {
-                        if process_done(*p) {
-                            return None;
-                        }
+                    if let Process(p) = e
+                        && process_done(*p)
+                    {
+                        return None;
                     }
                 }
             },

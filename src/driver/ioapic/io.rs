@@ -165,9 +165,9 @@ pub fn init() {
             }
         }
 
-        log::debug!("Mapping I/O apic irq {:#02x} to {:#02x}", src_irq, irq);
+        log::debug!("Mapping I/O apic irq {:#04x} to {:#04x}", src_irq, irq);
         set_irq_handler(
-            &io_apics,
+            io_apics,
             src_irq,
             RedirectEntry::new(
                 0x30 + irq,

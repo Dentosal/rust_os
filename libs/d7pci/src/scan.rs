@@ -63,12 +63,14 @@ fn check_function(loc: DeviceLocation) -> Vec<Device> {
 }
 
 fn check_bus(bus: u8) -> Vec<Device> {
-    (0..=32)
-        .map(|dev| check_device(bus, dev))
-        .flatten()
-        .collect()
+    (0..=32).flat_map(|dev| check_device(bus, dev)).collect()
 }
 
+/// Enumerate the PCI devices on all buses.
+///
+/// # Safety
+/// Accesses the PCI configuration space through the shared address/data ports:
+/// no other configuration space access may happen concurrently.
 pub unsafe fn list_devices() -> Vec<Device> {
     let header_type = get_header_type(DeviceLocation(0, 0, 0));
     if (header_type & 0x80) == 0 {

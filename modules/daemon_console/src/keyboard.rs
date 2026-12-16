@@ -27,7 +27,7 @@ impl Keyboard {
                 }
                 EventAction::Ignore
             } else if !event.release {
-                let result = self.process_keysym_press(&keysym);
+                let result = self.process_keysym_press(keysym);
                 if let Some(action) = result {
                     EventAction::KeyAction(action)
                 } else {

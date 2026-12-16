@@ -5,8 +5,3 @@ edition = "2024"
 
 [dependencies]
 d7rpc_api_derive = { path = "../d7rpc_api_derive" }
-d7rpc = { path = "../d7rpc" }
-
-
-[dependencies.num_enum]
-git = "https://github.com/Dentosal/num_enum_simplified"

@@ -273,7 +273,7 @@ impl PageMap {
                     let size = ph.size_in_memory;
                     let mut flags = Flags::PRESENT;
 
-                    assert!(start.as_u64() % Page::SIZE == 0);
+                    assert!(start.as_u64().is_multiple_of(Page::SIZE));
                     assert!(size > 0);
 
                     if !ph.has_flag(ELFPermissionFlags::EXECUTABLE) {

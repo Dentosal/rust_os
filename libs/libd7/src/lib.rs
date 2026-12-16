@@ -27,7 +27,6 @@ pub mod syscall;
 pub mod time;
 
 use core::alloc::Layout;
-use core::arch::asm;
 use core::panic::PanicInfo;
 
 pub use d7abi;
@@ -96,17 +95,16 @@ pub extern "C" fn _start() {
 fn panic(info: &PanicInfo) -> ! {
     use syscall::debug_print;
 
-    let _ = debug_print("Panic! (attempting allocation to show error the message)");
+    debug_print("Panic! (attempting allocation to show error the message)");
 
-    let no_location = format!("(location unavailable)");
     let location = info
         .location()
         .map(|l| format!("file '{}', line {}", l.file(), l.line()))
-        .unwrap_or(no_location);
+        .unwrap_or_else(|| "(location unavailable)".into());
 
     let message = format!("  {:?}", info.message());
 
-    let _ = debug_print(&format!("Error: {}\n  {}", location, message));
+    debug_print(&format!("Error: {}\n  {}", location, message));
 
     syscall::exit(1)
 }
@@ -116,13 +114,19 @@ static HEAP_ALLOCATOR: allocator::GlobAlloc =
     allocator::GlobAlloc::new(allocator::BlockAllocator::new());
 
 #[alloc_error_handler]
+#[cfg(target_arch = "x86_64")]
 fn out_of_memory(_: Layout) -> ! {
     unsafe {
-        asm!("xchg bx, bx");
+        core::arch::asm!("xchg bx, bx");
         loop {
-            asm!("cli; hlt");
+            core::arch::asm!("cli; hlt");
         }
     }
+}
+#[alloc_error_handler]
+#[cfg(not(any(target_arch = "x86_64")))]
+fn out_of_memory(_: Layout) -> ! {
+    todo!("Not supported on this platform");
 }
 
 // Output macros

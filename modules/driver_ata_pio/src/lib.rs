@@ -1,5 +1,8 @@
+// Only x86_64 is supported. Elsewhere the crate is empty, e.g. for clippy on the host.
+#![cfg(target_arch = "x86_64")]
 #![no_std]
 #![deny(unused_must_use)]
+#![allow(clippy::needless_range_loop)]
 
 extern crate alloc;
 
@@ -57,7 +60,7 @@ fn main() -> ! {
             Ok(unsafe { controller.read_lba(drive, sector, count) })
         }),
         write: Box::new(|drive: u8, sector: u64, data: Vec<u8>| {
-            if data.len() % SECTOR_SIZE != 0 {
+            if !data.len().is_multiple_of(SECTOR_SIZE) {
                 return Err(DiskError::InvalidLength);
             }
             let count = (data.len() / SECTOR_SIZE) as u64;

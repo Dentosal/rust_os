@@ -1,5 +1,6 @@
 #![no_std]
 #![deny(unused_must_use)]
+#![allow(clippy::field_reassign_with_default)]
 
 #[macro_use]
 extern crate alloc;
@@ -56,7 +57,7 @@ fn main() -> u64 {
         return 1;
     }
 
-    return 0;
+    0
 }
 
 fn main_inner() -> Result<(), tcp::Error> {
@@ -136,9 +137,8 @@ fn run_command<F: Fn(String) -> Result<(), E>, E>(
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     // TODO: more built in commands, esp. job control and scripting
-    match cmd.as_str() {
-        "exit" => return Ok(AfterCommand::Exit),
-        _ => {},
+    if cmd.as_str() == "exit" {
+        return Ok(AfterCommand::Exit);
     }
 
     match fs::read(&format!("/bin/{}", cmd)) {

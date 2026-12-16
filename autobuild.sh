@@ -3,31 +3,29 @@ set -e
 
 # Flags:
 # -c to compile only
+# -C to clippy-check only
 # -r to run only
 # -g to run in vargrant
-# -u to run "vagrant up"
 # -v to open in VirtualBox
 # -b to open in Bochs
 # -d to use additional debug options
 
-flag_vagrant=0
-flag_vagrant_up=0
 flag_vbox=0
 flag_bochs=0
 flag_qemu_s=0
 flag_debug=0
 flag_self_test=0
 flag_build_only=0
+flag_clippy_only=0
 flag_run_only=0
 flag_run_headless=0
 
-while getopts 'abf:crhguvbd' flag; do
+while getopts 'abf:cCrhguvbd' flag; do
   case "${flag}" in
     c) flag_build_only=1 ;;
+    C) flag_clippy_only=1 ;;
     r) flag_run_only=1 ;;
     h) flag_run_headless=1 ;;
-    g) flag_vagrant=1 ;;
-    u) flag_vagrant_up=1 ;;
     v) flag_vbox=1 ;;
     b) flag_bochs=1 ;;
     d) flag_debug=1 ;;
@@ -37,17 +35,18 @@ done
 
 if [ $flag_run_only -ne 1 ]
 then
-    if [ $flag_vagrant_up -eq 1 ]
+    python3 build_config/configure.py
+    if [ $flag_clippy_only -eq 1 ]
     then
-        vagrant up
-    fi
-    if [ $flag_vagrant_up -eq 1 ]
-    then
-        vagrant ssh -c "cd /vagrant/ && ./autobuild -nc"
+        ninja clippy
     else
-        python3 build_config/configure.py
         ninja
     fi
+fi
+
+if [ $flag_clippy_only -eq 1 ]
+then
+    exit
 fi
 
 if [ $flag_build_only -eq 1 ]

@@ -13,7 +13,7 @@ pub(super) unsafe fn exception_bp(stack_frame: InterruptStackFrame) {
     rforce_unlock!();
     log::warn!(
         "Breakpoint at {:?} (cpu {})\n{:?}",
-        (*stack_frame).instruction_pointer,
+        stack_frame.instruction_pointer,
         smp::current_processor_id(),
         *stack_frame
     );
@@ -24,7 +24,7 @@ pub(super) unsafe fn exception_bp(stack_frame: InterruptStackFrame) {
 pub(super) unsafe fn exception_ud(stack_frame: InterruptStackFrame) {
     panic!(
         "Exception: invalid opcode at {:?} (cpu {})\n{:?}",
-        (*stack_frame).instruction_pointer,
+        stack_frame.instruction_pointer,
         smp::current_processor_id(),
         *stack_frame
     );
@@ -303,7 +303,7 @@ unsafe extern "C" fn process_interrupt_inner(
     unsafe {
         use x86_64::registers::control::Cr2;
 
-        let stack_frame: InterruptStackFrameValue = (*stack_frame_ptr).clone();
+        let stack_frame: InterruptStackFrameValue = *stack_frame_ptr;
         let page_table = PhysAddr::new_unsafe(page_table);
         let process_rsp = VirtAddr::new_unsafe(process_rsp);
 
@@ -337,9 +337,9 @@ unsafe extern "C" fn process_interrupt_inner(
         }
 
         if interrupt != 0xd7 && interrupt != 0xd8 && interrupt != 0x3e {
-            log::debug!("Handling interrupt {:#02x} while in process", interrupt);
+            log::debug!("Handling interrupt {:#04x} while in process", interrupt);
         }
-        log::trace!("Interrupt {:#02x}", interrupt);
+        log::trace!("Interrupt {:#04x}", interrupt);
 
         match interrupt {
             0xd7 => {

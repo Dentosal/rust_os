@@ -398,7 +398,7 @@ pub fn service(
                         #prepare_get_output
 
                         // Drops the borrowed arguments' owned copies
-                        #[allow(unused_variables)]
+                        #[allow(unused_variables, clippy::unused_unit)]
                         let to_returned = |args: #args_type| -> #returned_type { (#(args.#owned_indices,)*) };
 
                         // Method id and args

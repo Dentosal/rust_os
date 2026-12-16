@@ -102,7 +102,7 @@ impl Sender {
         syscall::ipc_send(self, data, capabilities, blocking)
     }
 
-    pub fn send_nocaps<'a>(&self, data: &[u8], blocking: bool) -> SyscallResult<()> {
+    pub fn send_nocaps(&self, data: &[u8], blocking: bool) -> SyscallResult<()> {
         syscall::ipc_send_nocaps(self, data, blocking)
     }
 
@@ -167,6 +167,8 @@ impl Receiver {
     }
 
     /// Create a new mailbox
+    // No Default: this makes a system call, and panics on failure
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         syscall::ipc_make_mailbox().expect("Failed")
     }

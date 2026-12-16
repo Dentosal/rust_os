@@ -31,20 +31,36 @@ impl Device {
         }
     }
 
+    /// # Safety
+    /// Accesses the PCI configuration space through the shared address/data ports:
+    /// no other configuration space access may happen concurrently,
+    /// and the access must not break the device or its driver.
     pub unsafe fn read(&self, offset: u8) -> u32 {
         util::pci_read_device(self.location, offset)
     }
 
+    /// # Safety
+    /// Accesses the PCI configuration space through the shared address/data ports:
+    /// no other configuration space access may happen concurrently,
+    /// and the access must not break the device or its driver.
     pub unsafe fn write(&self, offset: u8, value: u32) {
         util::pci_write_device(self.location, offset, value)
     }
 
+    /// # Safety
+    /// Accesses the PCI configuration space through the shared address/data ports:
+    /// no other configuration space access may happen concurrently,
+    /// and the access must not break the device or its driver.
     pub unsafe fn read_u16(&self, offset: u8) -> u16 {
         assert!(offset & 1 == 0, "Must align at u16 boundary");
         let data = util::pci_read_device(self.location, offset & !0b11);
         ((data >> (offset as u32 & 0b1)) & 0xffff) as u16
     }
 
+    /// # Safety
+    /// Accesses the PCI configuration space through the shared address/data ports:
+    /// no other configuration space access may happen concurrently,
+    /// and the access must not break the device or its driver.
     pub unsafe fn read_u8(&self, offset: u8) -> u8 {
         let data = util::pci_read_device(self.location, offset & !0b11);
         ((data >> (8 * (offset as u32 & 0b11))) & 0xff) as u8
@@ -67,7 +83,7 @@ impl Device {
                 let _item_size = self.read_u8(cap_addr + 2);
 
                 if item_type == cap_type {
-                    result.push(f(&self, cap_addr));
+                    result.push(f(self, cap_addr));
                 }
 
                 cap_addr = self.read_u8(cap_addr + 1);
@@ -111,7 +127,13 @@ impl Device {
         }
     }
 
-    // http://wiki.osdev.org/RTL8139#PCI_Bus_Mastering
+    /// Allow the device to perform DMA.
+    /// http://wiki.osdev.org/RTL8139#PCI_Bus_Mastering
+    ///
+    /// # Safety
+    /// The device may then write to any physical memory it's configured to,
+    /// so the driver must have set up its DMA buffers first.
+    /// The same configuration space access rules as in [`Self::read`] apply.
     pub unsafe fn enable_bus_mastering(&self) {
         self.write(0x04, self.read(0x04) | (1 << 2));
     }

@@ -246,7 +246,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     panic!("Unexpected bootstrap channel object type");
                 };
                 let sender = Object::Sender {
-                    target: Arc::downgrade(&rx),
+                    target: Arc::downgrade(rx),
                     badge: 0,
                 };
                 process.capabilities.insert(cap_slot_bootstrap, Capability {
@@ -500,8 +500,8 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                             process::Error::Pointer(send_caps_ptr),
                         ));
                     };
-                    for chunk in slice.chunks_exact(mem::size_of::<u64>()) {
-                        let entry = u64::from_le_bytes(chunk.try_into().unwrap());
+                    for chunk in slice.as_chunks::<{ mem::size_of::<u64>() }>().0 {
+                        let entry = u64::from_le_bytes(*chunk);
                         let slot = entry as CapabilitySlot;
                         let is_copy = match entry >> 32 {
                             0 => false,
@@ -648,10 +648,12 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                         ));
                     };
                     for (w, slot) in slice
-                        .chunks_exact_mut(mem::size_of::<CapabilitySlot>())
+                        .as_chunks_mut::<{ mem::size_of::<CapabilitySlot>() }>()
+                        .0
+                        .iter_mut()
                         .zip(slots)
                     {
-                        w.copy_from_slice(&slot.to_le_bytes());
+                        *w = slot.to_le_bytes();
                     }
                 }
 
@@ -680,11 +682,12 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     unsafe { process.memory_slice(caps_ptr, try_len!(caps_len * size)) }
                 {
                     for (index, cap_bytes) in caps_slice
-                        .chunks_exact(mem::size_of::<CapabilitySlot>())
+                        .as_chunks::<{ mem::size_of::<CapabilitySlot>() }>()
+                        .0
+                        .iter()
                         .enumerate()
                     {
-                        caps_in[index] =
-                            CapabilitySlot::from_le_bytes(cap_bytes.try_into().unwrap());
+                        caps_in[index] = CapabilitySlot::from_le_bytes(*cap_bytes);
                     }
                 } else {
                     return SyscallResult::Terminate(process::ProcessResult::Failed(

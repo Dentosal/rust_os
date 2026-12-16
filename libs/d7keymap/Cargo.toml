@@ -20,7 +20,7 @@ version = "1.0"
 default-features = false
 features = ["alloc", "derive"]
 
-[dependencies.serde_json]       # JSON support
+[dev-dependencies.serde_json]   # JSON support, for tests
 version = "1.0"
 default-features = false
 features = ["alloc"]

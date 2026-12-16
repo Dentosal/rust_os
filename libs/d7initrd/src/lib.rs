@@ -19,7 +19,7 @@ pub const HEADER_SIZE_BYTES: usize = 16;
 
 /// Convert file byte size to number of sectors required
 pub const fn to_sectors_round_up(p: u64) -> u64 {
-    (p + SECTOR_SIZE - 1) / SECTOR_SIZE
+    p.div_ceil(SECTOR_SIZE)
 }
 
 static_assertions::const_assert_eq!(to_sectors_round_up(0), 0);

@@ -1,3 +1,7 @@
+// Only x86_64 is supported. Elsewhere the crate is empty, e.g. for clippy on the host.
+// It has no main function then either.
+#![cfg_attr(all(not(test), not(target_arch = "x86_64")), no_main)]
+#![cfg(target_arch = "x86_64")]
 // Code style
 #![forbid(tyvar_behind_raw_pointer)]
 // Safety
@@ -9,12 +13,15 @@
 #![allow(unused_macros)]
 // Disable some clippy lints
 #![allow(clippy::cast_ptr_alignment)]
+#![allow(clippy::doc_lazy_continuation)]
 #![allow(clippy::empty_loop)]
 #![allow(clippy::identity_op)]
 #![allow(clippy::inconsistent_digit_grouping)]
+#![allow(clippy::manual_flatten)]
 #![allow(clippy::missing_safety_doc)]
 #![allow(clippy::needless_range_loop)]
 #![allow(clippy::unreadable_literal)]
+#![allow(clippy::upper_case_acronyms)]
 // No stdlib or mainfn when not running tests
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(not(test), no_main)]

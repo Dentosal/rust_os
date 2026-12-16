@@ -258,10 +258,9 @@ impl<A, T: RpcTransferFormat<A>, E: RpcTransferFormat<A>> RpcTransferFormat<A> f
             Ok(value) => value.pack(data, auxiliary).map_err(|err| err.map(Ok)),
             Err(value) => value.pack(data, auxiliary).map_err(|err| err.map(Err)),
         };
-        result.map_err(|err| {
+        result.inspect_err(|_| {
             // The index wrote no auxiliary items, so this drops nothing
             rewind(start, data, auxiliary);
-            err
         })
     }
 

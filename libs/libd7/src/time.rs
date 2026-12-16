@@ -1,4 +1,3 @@
-use core::arch::asm;
 use core::ops::{Add, AddAssign, Sub, SubAssign};
 
 // Re-exports
@@ -11,6 +10,7 @@ pub use core::time::Duration;
 pub struct Instant(u64);
 
 impl Instant {
+    #[cfg(target_arch = "x86_64")]
     pub fn now() -> Instant {
         let rdx: u64;
         let rax: u64;
@@ -18,7 +18,7 @@ impl Instant {
         unsafe {
             // Read TSC value and processor_id
             let rcx: u64;
-            asm!(
+            core::arch::asm!(
                 "rdtscp",
                 out("rdx") rdx,
                 out("rax") rax,
@@ -32,6 +32,10 @@ impl Instant {
 
         let tsc_timestamp = (rdx << 32) | (rax & 0xffff_ffff);
         Self(tsc_timestamp.wrapping_add(tsc_offset))
+    }
+    #[cfg(not(any(target_arch = "x86_64")))]
+    pub fn now() -> Instant {
+        todo!("Not supported on this platform");
     }
 
     /// Returns current frequency in Hz. Process switch can occur

@@ -378,10 +378,11 @@ impl Ne2k {
 
     fn read_dma(&self, page: u8, offset: u8, buffer: &mut [u8]) {
         assert!(buffer.len() <= (u16::MAX as usize));
-        assert!(page >= MEM_FIRST_PAGE && page <= MEM_LAST_PAGE);
+        assert!((MEM_FIRST_PAGE..=MEM_LAST_PAGE).contains(&page));
+        // The read must end within the card's memory
         assert!(
-            ((page as u16) >> 8) | (offset as u16) + (buffer.len() as u16)
-                < ((MEM_LAST_PAGE as u16) + 1) * MEM_PAGE_SIZE_BYTES
+            (((page as u32) << 8) | (offset as u32)) + (buffer.len() as u32)
+                <= ((MEM_LAST_PAGE as u32) + 1) * (MEM_PAGE_SIZE_BYTES as u32)
         );
 
         unsafe {
@@ -435,8 +436,7 @@ impl Ne2k {
 
                 if (rsr & RxStatus::ERRORS).is_empty()
                     && rsr.contains(RxStatus::SUCCESS)
-                    && next >= PSTART
-                    && next <= PSTOP
+                    && (PSTART..=PSTOP).contains(&next)
                     && len <= 1532
                 {
                     println!("ne2k: Recv ok, reading {} bytes", len);

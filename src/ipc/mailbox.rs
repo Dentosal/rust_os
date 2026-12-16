@@ -34,7 +34,6 @@ impl Mailbox {
         }
     }
 
-    #[must_use]
     pub fn push_reliable(&mut self, message: Message) -> Result<Option<TriggerEvent>, QueueFull> {
         self.queue
             .push(message)
@@ -43,13 +42,11 @@ impl Mailbox {
     }
 
     #[allow(dead_code)]
-    #[must_use]
     pub fn pop_or_event(&mut self) -> Result<Message, ExplicitEventId> {
         self.queue.pop_or_event()
     }
 
     /// Peek the next message, or get an event to block on until there is one
-    #[must_use]
     pub fn front_or_event(&mut self) -> Result<&Message, ExplicitEventId> {
         self.queue.front_or_event()
     }

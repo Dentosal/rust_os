@@ -6,6 +6,7 @@
 
 #![no_std]
 #![deny(unused_must_use)]
+#![allow(clippy::field_reassign_with_default)]
 
 #[macro_use]
 extern crate alloc;

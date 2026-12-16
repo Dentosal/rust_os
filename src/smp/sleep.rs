@@ -72,7 +72,6 @@ pub fn lapic_freq_hz() -> u64 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AlreadyExpired;
 
-#[must_use]
 pub fn set_deadline(instant: BSPInstant) -> Result<(), AlreadyExpired> {
     let now = BSPInstant::now();
     log::trace!("Setting sleep deadline to {:?} (now={:?}", instant, now);

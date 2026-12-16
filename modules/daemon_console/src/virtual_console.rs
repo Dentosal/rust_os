@@ -143,7 +143,7 @@ impl VirtualConsole {
     pub fn render(&mut self, buffer: &mut NonNull<vga::Buffer>) {
         // Build last line from the input and last line
         let mut s = self.output.clone();
-        s.write_str(&self.input.input_buffer.as_bytes());
+        s.write_str(self.input.input_buffer.as_bytes());
         s.render(buffer);
     }
 }

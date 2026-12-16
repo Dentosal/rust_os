@@ -252,7 +252,7 @@ impl Process {
     /// Allocate a new memory region, without mapping it.
     /// Returns the capability slot of the new region.
     pub fn memory_alloc(&mut self, size: usize) -> Result<CapabilitySlot, SyscallErrorCode> {
-        if size == 0 || size as u64 % PAGE_SIZE_BYTES != 0 {
+        if size == 0 || !(size as u64).is_multiple_of(PAGE_SIZE_BYTES) {
             log::warn!(
                 "Memory allocation failed: incorrect size aligment {:x}",
                 size
@@ -329,7 +329,7 @@ impl Process {
         }
 
         // Area must be page-aligned and inside the dynamic memory range
-        if area_ptr.as_u64() % PAGE_SIZE_BYTES != 0 {
+        if !area_ptr.as_u64().is_multiple_of(PAGE_SIZE_BYTES) {
             log::warn!(
                 "Memory mapping failed: incorrect area aligment {:x}",
                 area_ptr.as_u64()
@@ -567,7 +567,7 @@ unsafe fn create_process(
                 flags |= Flags::WRITABLE;
             }
 
-            for (i, frame) in frames.into_iter().enumerate() {
+            for (i, frame) in frames.iter().enumerate() {
                 // TODO: assumes that frames are page-sized
                 let page = Page::from_start_address(start + PAGE_SIZE_BYTES * (i as u64)).unwrap();
                 pm.map_to(

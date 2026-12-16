@@ -5,6 +5,7 @@
 #![deny(unused_must_use)]
 // Clippy
 #![warn(clippy::all)]
+#![allow(clippy::unbuffered_bytes)]
 
 use std::env;
 use std::fs::File;
@@ -158,5 +159,5 @@ fn main() {
     // Write new file, from scratch
     let mut outf = File::create(out_path)
         .unwrap_or_else(|err| panic!("Could not create output file ({}) ({})", out_path, err));
-    outf.write_all(&data.as_slice()).unwrap();
+    outf.write_all(data.as_slice()).unwrap();
 }

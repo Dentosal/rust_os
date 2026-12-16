@@ -118,7 +118,7 @@ pub(crate) fn load_memory_map() -> MemoryInfo {
     let mut memory_counter_bytes: u64 = 0;
     for entry in &allocatable.0 {
         if let Some(area) = entry {
-            memory_counter_bytes += area.size_bytes() as u64;
+            memory_counter_bytes += area.size_bytes();
             log::debug!("Area       : {:>16x}-{:>16x}", area.start(), area.end());
         }
     }

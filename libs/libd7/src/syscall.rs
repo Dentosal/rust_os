@@ -1,6 +1,5 @@
 use alloc::vec::Vec;
-use core::arch::asm;
-use core::convert::{TryFrom, TryInto};
+use core::convert::TryInto;
 use core::mem::MaybeUninit;
 use d7abi::MintPermissions;
 use x86_64::{PhysAddr, VirtAddr};
@@ -31,14 +30,17 @@ pub type SyscallResult<T> = Result<T, SyscallErrorCode>;
 
 /// # Safety
 /// Allows any unsafe system call to be called, and doesn't protect from invalid arguments.
+#[cfg(target_arch = "x86_64")]
 pub unsafe fn syscall(
     number: u64, args: (u64, u64, u64, u64, u64, u64),
 ) -> SyscallResult<(u64, u64, u64)> {
+    use core::convert::TryFrom;
+
     let mut success: u64;
-    let result: (u64, u64, u64);
+
     let (r0, r1, r2): (u64, u64, u64);
 
-    asm!("int 0xd7",
+    core::arch::asm!("int 0xd7",
         inout("rax") number => success,
         inout("rdi") args.0 => r0,
         inout("rsi") args.1 => r1,
@@ -47,7 +49,7 @@ pub unsafe fn syscall(
         in("r9") args.4,
         in("r10") args.5,
     );
-    result = (r0, r1, r2);
+    let result: (u64, u64, u64) = (r0, r1, r2);
 
     if success == 1 {
         Ok(result)
@@ -60,14 +62,30 @@ pub unsafe fn syscall(
     }
 }
 
+/// Not supported on this platform
+///
+/// # Safety
+/// Allows any unsafe system call to be called, and doesn't protect from invalid arguments.
+#[cfg(not(any(target_arch = "x86_64")))]
+pub unsafe fn syscall(
+    _number: u64, _args: (u64, u64, u64, u64, u64, u64),
+) -> SyscallResult<(u64, u64, u64)> {
+    todo!("Not supported on this platform");
+}
+
+#[cfg(target_arch = "x86_64")]
 pub fn exit(return_code: u64) -> ! {
     unsafe {
-        asm!("int 0xd7",
+        core::arch::asm!("int 0xd7",
             in("rax") SyscallNumber::exit as u64,
             in("rdi") return_code,
             options(nomem, nostack, noreturn)
         )
     }
+}
+#[cfg(not(any(target_arch = "x86_64")))]
+pub fn exit(_return_code: u64) -> ! {
+    todo!("Not supported on this platform");
 }
 
 /// Get pid of a process by capability
@@ -333,6 +351,9 @@ pub fn dma_allocate(len: u64) -> SyscallResult<PhysAddr> {
     }))
 }
 
+/// Free a DMA region.
+///
+/// # Safety
 /// Must be only used with a valid address.
 pub unsafe fn dma_free(phys_addr: PhysAddr, len: u64) -> SyscallResult<()> {
     if len == 0 {

@@ -1,3 +1,5 @@
+// Only x86_64 is supported. Elsewhere the crate is empty, e.g. for clippy on the host.
+#![cfg(target_arch = "x86_64")]
 #![no_std]
 #![deny(unused_must_use)]
 
@@ -53,7 +55,7 @@ fn main() -> ! {
     // Get device info from arguments. This should really be passed in more elegantly.
     let device_info_json = env::args().next().unwrap();
 
-    let pci_device: d7pci::Device = serde_json::from_str(&device_info_json).unwrap();
+    let pci_device: d7pci::Device = serde_json::from_str(device_info_json).unwrap();
 
     // Initialize the driver. In a `RefCell`, as both the IRQ handling
     // and the `NicSend` server use it, from this thread.

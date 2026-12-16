@@ -1,5 +1,7 @@
 //! CMOS RTC support
 
+// Only x86_64 is supported. Elsewhere the crate is empty, e.g. for clippy on the host.
+#![cfg(target_arch = "x86_64")]
 #![no_std]
 #![deny(unused_must_use)]
 
@@ -7,19 +9,38 @@ extern crate alloc;
 extern crate libd7;
 
 use alloc::boxed::Box;
-use core::arch::asm;
 use cpuio::UnsafePort;
 
 use d7_daemon_service_api::{ROUTING_LOOKUP, RoutingClient};
 use d7_driver_rtc_api::{RtcDateTime, RtcServerBuilder};
 use libd7::{bootstrap, select};
 
+/// Disable interrupts
+#[cfg(target_arch = "x86_64")]
+unsafe fn cli() {
+    core::arch::asm!("cli", options(nomem, nostack));
+}
+#[cfg(not(any(target_arch = "x86_64")))]
+unsafe fn cli() {
+    todo!("Not supported on this platform");
+}
+
+/// Enable interrupts
+#[cfg(target_arch = "x86_64")]
+unsafe fn sti() {
+    core::arch::asm!("sti", options(nomem, nostack));
+}
+#[cfg(not(any(target_arch = "x86_64")))]
+unsafe fn sti() {
+    todo!("Not supported on this platform");
+}
+
 const NMI_DISABLE_BIT: u8 = 1 << 7;
 const PORT_REGSEL: u16 = 0x70;
 const PORT_VALUE: u16 = 0x71;
 
 fn read_register(register_number: u8) -> u8 {
-    assert!(register_number < (u8::MAX & !NMI_DISABLE_BIT));
+    assert!(register_number < !NMI_DISABLE_BIT);
     // Safety: register numbers checked by the above asserts
     unsafe {
         // Select port
@@ -123,7 +144,7 @@ fn get_current_time(config: (Mode, HoursMode)) -> RtcDateTime {
     // to make sure we read the value consistently, even when
     // the CMOS chip updates the value during the read
     unsafe {
-        asm!("cli", options(nomem, nostack));
+        cli();
     }
     let t = loop {
         if is_update_in_progress() {
@@ -139,7 +160,7 @@ fn get_current_time(config: (Mode, HoursMode)) -> RtcDateTime {
         }
     };
     unsafe {
-        asm!("sti", options(nomem, nostack));
+        sti();
     }
 
     assert!(t.seconds < 60); // Do not allow leap seconds

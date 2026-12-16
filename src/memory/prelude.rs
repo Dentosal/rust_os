@@ -24,7 +24,7 @@ pub const PAGE_LAYOUT: Layout = unsafe {
 
 /// Convert bytes to pages, rounding up
 pub const fn to_pages_round_up(bytes: u64) -> u64 {
-    (bytes + (PAGE_SIZE_BYTES - 1)) / PAGE_SIZE_BYTES
+    bytes.div_ceil(PAGE_SIZE_BYTES)
 }
 
 /// Page-align, roungin upwards

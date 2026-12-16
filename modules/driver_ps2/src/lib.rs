@@ -1,16 +1,36 @@
+// Only x86_64 is supported. Elsewhere the crate is empty, e.g. for clippy on the host.
+#![cfg(target_arch = "x86_64")]
 #![no_std]
 #![deny(unused_must_use)]
 
 extern crate alloc;
 extern crate libd7;
 
-use core::arch::asm;
-
 use d7_daemon_console_api::{KEYBOARD_PORT, KeyboardInputClient};
 use libd7::{bootstrap, select, syscall};
 
 mod keyboard;
 mod state;
+
+/// Disable interrupts
+#[cfg(target_arch = "x86_64")]
+unsafe fn cli() {
+    core::arch::asm!("cli", options(nomem, nostack));
+}
+#[cfg(not(any(target_arch = "x86_64")))]
+unsafe fn cli() {
+    todo!("Not supported on this platform");
+}
+
+/// Enable interrupts
+#[cfg(target_arch = "x86_64")]
+unsafe fn sti() {
+    core::arch::asm!("sti", options(nomem, nostack));
+}
+#[cfg(not(any(target_arch = "x86_64")))]
+unsafe fn sti() {
+    todo!("Not supported on this platform");
+}
 
 use self::keyboard::Keyboard;
 
@@ -66,10 +86,10 @@ fn main() -> ! {
     // Interrupts must be disabled during initialization,
     // so this wont deadlock on not-terribly-slow computers, including Qemu
     let mut keyboard = unsafe {
-        asm!("cli");
+        cli();
         let mut k = Keyboard::new();
         k.init();
-        asm!("sti");
+        sti();
         k
     };
 

@@ -1,3 +1,5 @@
+// Only x86_64 is supported. Elsewhere the crate is empty, e.g. for clippy on the host.
+#![cfg(target_arch = "x86_64")]
 // Code style
 #![forbid(bare_trait_objects)]
 // #![deny(unused_assignments)]
@@ -5,11 +7,11 @@
 #![allow(unused_macros)]
 // Use std only in tests
 #![cfg_attr(not(test), no_std)]
+#![allow(clippy::needless_range_loop)]
 // Safety
 #![deny(overflowing_literals)]
 #![deny(unused_must_use)]
 
-use core::arch::asm;
 use core::ptr::copy_nonoverlapping;
 use core::{panic::PanicInfo, ptr};
 
@@ -21,7 +23,7 @@ macro_rules! sizeof {
 
 macro_rules! panic_indicator {
     ($x:expr) => ({
-        asm!(
+        core::arch::asm!(
             concat!("mov eax, ", stringify!($x), "; mov [0xb809c], eax"),
             out("eax") _,
             options(nostack)
@@ -48,24 +50,30 @@ pub fn page_align_up(addr: u64) -> u64 {
 /// Write 'ER:_' to top top right of screen in red
 /// _ denotes the argument
 #[cfg(not(test))]
+#[cfg(target_arch = "x86_64")]
 fn error(c: char) -> ! {
     unsafe {
         // 'ER: _'
-        asm!(
+        core::arch::asm!(
             "mov [0xb8000 + 76*2], rax",
             in("rax") 0x4f5f4f3a4f524f45u64,
             options(nostack)
         );
         // set arg
-        asm!(
+        core::arch::asm!(
             "mov [0xb8006 + 76*2], al",
             in("al") c as u8,
             options(nostack)
         );
         loop {
-            asm!("hlt");
+            core::arch::asm!("hlt");
         }
     }
+}
+#[cfg(not(test))]
+#[cfg(not(any(target_arch = "x86_64")))]
+fn error(_c: char) -> ! {
+    todo!("Not supported on this platform");
 }
 
 /// Not used when testing
@@ -90,7 +98,12 @@ unsafe fn check_elf() {
     }
 }
 
+/// Bootloader stage 2 entry point
+///
+/// # Safety
+/// Only to be called once, from `entry.asm`, in the environment it sets up.
 #[unsafe(no_mangle)]
+#[cfg(target_arch = "x86_64")]
 pub unsafe extern "C" fn d7boot() {
     // Location info
     let initrd_start_sector = (*(INITRD_SPLIT_SECTOR_PTR as *const u32)) as usize;
@@ -153,22 +166,35 @@ pub unsafe extern "C" fn d7boot() {
     copy_nonoverlapping(src_ptr, dst_ptr, count);
 
     // Show message ('-> K') and jump to kernel
-    asm!("mov [0xb8000], rax", in("rax") 0x0f4b0f200f3e0f2du64, options(nostack));
+    core::arch::asm!("mov [0xb8000], rax", in("rax") 0x0f4b0f200f3e0f2du64, options(nostack));
     // Set rax = 0 to signal that this is the BSP i.e. cpu0
-    asm!(
+    core::arch::asm!(
         concat!("push ", 0x100_0000, "; ret"),
         in("rcx") 0
     ); // KERNEL_ENTRY_POINT
     core::hint::unreachable_unchecked();
 }
+#[unsafe(no_mangle)]
+#[cfg(not(any(target_arch = "x86_64")))]
+pub unsafe extern "C" fn d7boot() {
+    todo!("Not supported on this platform");
+}
 
 #[cfg(not(test))]
+#[cfg(target_arch = "x86_64")]
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     unsafe {
         panic_indicator!(0x4f214f45); // E!
         loop {
-            asm!("hlt");
+            core::arch::asm!("hlt");
         }
     }
+}
+#[cfg(not(test))]
+#[cfg(not(any(target_arch = "x86_64")))]
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! {
+    // Not `todo!`, as panicking here would recurse
+    loop {}
 }

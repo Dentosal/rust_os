@@ -6,7 +6,7 @@ from typing import (
 )
 
 from pathlib import Path
-from os import environ
+from os import environ, path as os_path
 from shutil import which
 
 from natsort import natsorted
@@ -72,6 +72,16 @@ STAGE2_MAX_BYTES = STAGE2_MAX_SECTORS * 512
 CCGEN_OUTDIR = ROOT_DIR / "build"
 
 TARGET = "d7os"
+
+KERNEL_TARGET = ROOT_DIR / "d7os.json"
+USER_TARGET = ROOT_DIR / "libs/d7abi/d7abi.json"
+HOST_TARGET = None  # Native, for build tools
+
+# Native binaries used by the build itself
+UTILITY_BINARIES = [
+    (ROOT_DIR / "libs/d7initrd/", "mkimg"),
+    (ROOT_DIR / "libs/elf2bin/", "elf2bin"),
+]
 
 # A disk of 0x5000 0x200-byte sectors, 10 * 2**20 bytes, ten mebibytes
 DISK_SIZE_SECTORS = 0x5000
@@ -195,6 +205,65 @@ def cmd_cargo_cross_lib(
         ],
         depfile=pdir / f"target/{target_json.stem}/release/lib{cratename}.d",
     ).extend_to_command()
+
+
+def cmd_cargo_clippy(
+    pdir: Path,
+    target_json: Optional[Path],
+    features: Optional[str] = None,
+    lib_only: bool = False,
+) -> Command:
+    """Clippy for the crate at `pdir`, for a target json, or for the host if `None`.
+    Has no outputs, so it always runs, and cargo decides what to check.
+    `lib_only` skips the crate's binaries, e.g. host tools in a no_std lib crate."""
+    with (pdir / "Cargo.toml").open("r") as f:
+        cratename = toml.load(f)["package"]["name"]
+
+    target_name = target_json.stem if target_json else "host"
+    target_args = (
+        f" --target {target_json.resolve(strict=True)}"
+        + " -Z build-std=core,alloc -Zjson-target-spec -Z build-std-features=compiler-builtins-mem"
+        if target_json
+        else ""
+    )
+
+    return Rule(
+        "cargo_clippy",
+        description=f"Clippy for {pdir.name or 'kernel'} ({target_name})",
+        # Pseudo path, not created
+        outputs=[Path(f"pseudo-clippy-{cratename}-{target_name}")],
+        command=[
+            f"cd {pdir.resolve(strict=True)}",
+            f"cargo clippy --release{target_args}"
+            + (" --lib" if lib_only else "")
+            + " --config 'future-incompat-report.frequency=\"never\"' --color=always"
+            + (f" --features {features}" if features else ""),
+            "cd -",
+        ],
+        # Output straight to the terminal, one crate at a time
+        pool="console",
+    ).extend_to_command(inputs=[ROOT_DIR / "build/constants.rs"])
+
+
+def crate_path_deps(pdir: Path) -> List[tuple]:
+    """Path dependencies of the crate at `pdir`, as `(dir, is_host)` pairs.
+    `is_host` is set for build-dependencies, which are compiled for the host."""
+    manifest = toml.load(pdir / "Cargo.toml")
+    sections = [(manifest.get("dependencies", {}), False)]
+    sections.append((manifest.get("build-dependencies", {}), True))
+    for target in manifest.get("target", {}).values():
+        sections.append((target.get("dependencies", {}), False))
+        sections.append((target.get("build-dependencies", {}), True))
+    return [
+        (Path(os_path.normpath(pdir / dep["path"])), is_host)
+        for deps, is_host in sections
+        for dep in deps.values()
+        if isinstance(dep, dict) and "path" in dep
+    ]
+
+
+def crate_is_proc_macro(pdir: Path) -> bool:
+    return bool(toml.load(pdir / "Cargo.toml").get("lib", {}).get("proc-macro", False))
 
 
 # Read initrd file list
@@ -428,10 +497,7 @@ with open(OUTPUT_FILE, "w") as f:
     )
 
     # Utility binaries
-    for (pdir, binary) in [
-        (ROOT_DIR / "libs/d7initrd/", "mkimg"),
-        (ROOT_DIR / "libs/elf2bin/", "elf2bin"),
-    ]:
+    for (pdir, binary) in UTILITY_BINARIES:
         w.command(cmd_cargo_bin(pdir, binary))
 
     # Modules
@@ -461,6 +527,50 @@ with open(OUTPUT_FILE, "w") as f:
                 stripped=ROOT_DIR / "build/modules" / (path.name + ".elf"),
             )
         )
+
+    # Clippy, with `ninja clippy`. Not built by default.
+    # Every crate is checked for each target it's built for: the crates built above
+    # for theirs, and each of their path dependencies for the targets it's used with.
+    # Proc-macros and build-dependencies are compiled for the host.
+    clippy_roots = [
+        (ROOT_DIR, KERNEL_TARGET),
+        (ROOT_DIR / "libs/d7boot", KERNEL_TARGET),
+        *[(pdir, HOST_TARGET) for pdir, _ in UTILITY_BINARIES],
+        *[(pdir, USER_TARGET) for pdir in sort_paths(subdirs(ROOT_DIR / "modules/"))],
+    ]
+    # Crate dir -> target -> whether the whole crate is checked, not just its lib
+    clippy_checks: dict = {}
+    worklist = [(Path(os_path.normpath(p)), t, True) for p, t in clippy_roots]
+    while worklist:
+        pdir, target, root = worklist.pop()
+        if crate_is_proc_macro(pdir):
+            target = HOST_TARGET
+        seen = target in clippy_checks.setdefault(pdir, {})
+        clippy_checks[pdir][target] = clippy_checks[pdir].get(target, False) or root
+        if not seen:
+            for dep, is_host in crate_path_deps(pdir):
+                worklist.append((dep, HOST_TARGET if is_host else target, False))
+
+    def target_order(t):
+        return [KERNEL_TARGET, USER_TARGET, HOST_TARGET].index(t)
+
+    clippy_commands = []
+    for pdir in sorted(clippy_checks, key=lambda p: (p != Path("."), str(p))):
+        for target, whole in sorted(clippy_checks[pdir].items(), key=lambda i: target_order(i[0])):
+            command = cmd_cargo_clippy(
+                pdir,
+                target,
+                features=KERNEL_FEATURES if pdir == Path(".") else None,
+                lib_only=not whole,
+            )
+            if pdir == Path("."):
+                command.add_input(ROOT_DIR / "build/smp_ap_startup.bin")
+            clippy_commands.append(command)
+
+    for command in clippy_commands:
+        w.command(command)
+    w.build("phony", ["clippy"], [o for c in clippy_commands for o in c.outputs])
+    w.newline()
 
     w.command(
         Rule(

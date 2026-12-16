@@ -35,12 +35,12 @@ impl PhysMemoryRange {
 
     /// Size of this entry, in bytes
     pub fn size_bytes(&self) -> u64 {
-        (self.end() - self.start()) as u64
+        self.end() - self.start()
     }
 
     /// Size of this entry, in pages
     pub fn size_pages(&self) -> u64 {
-        self.size_bytes() / Page::SIZE as u64
+        self.size_bytes() / Page::SIZE
     }
 
     /// Are these areas adjacent or overlapping

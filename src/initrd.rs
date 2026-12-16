@@ -48,7 +48,7 @@ pub fn init(elf_data: ELFData) -> Info {
 
         let header_bytes: &[u8] = core::slice::from_raw_parts(hptr.add(16), size_flist as usize);
 
-        let file_list: Result<Vec<FileEntry>, _> = pinecone::from_bytes(&header_bytes[..]);
+        let file_list: Result<Vec<FileEntry>, _> = pinecone::from_bytes(header_bytes);
         let file_list = file_list.expect("Could not deserialize staticfs file list");
         log::trace!("Files {:?}", file_list);
 

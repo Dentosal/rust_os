@@ -8,6 +8,7 @@
 
 #![no_std]
 #![deny(unused_must_use)]
+#![allow(clippy::needless_range_loop)]
 
 #[macro_use]
 extern crate alloc;

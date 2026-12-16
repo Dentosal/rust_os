@@ -18,7 +18,7 @@ fn main() -> u64 {
         return 1;
     }
 
-    return 0;
+    0
 }
 
 fn main_inner() -> Result<(), tcp::Error> {

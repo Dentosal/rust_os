@@ -171,10 +171,10 @@ impl Scheduler {
     /// Returns the data for the process to switch to, if any.
     /// If `schedule` is None, the current process will not be scheduled again.
     pub unsafe fn switch(&mut self, schedule: Option<WaitFor>) -> ProcessSwitch {
-        if let Some(s) = schedule {
-            if let Some(running_pid) = self.running {
-                self.queues.give(running_pid, s);
-            }
+        if let Some(s) = schedule
+            && let Some(running_pid) = self.running
+        {
+            self.queues.give(running_pid, s);
         }
 
         if let Some(pid) = self.queues.take() {
@@ -228,9 +228,8 @@ impl Scheduler {
     pub fn tick(&mut self) -> ProcessSwitch {
         let now = BSPInstant::now();
         self.queues.on_tick(&now);
-        let target = unsafe { self.switch(Some(WaitFor::None)) };
 
-        target
+        unsafe { self.switch(Some(WaitFor::None)) }
     }
 
     /// When `tick()` should be called again

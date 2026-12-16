@@ -174,6 +174,51 @@ proptest! {
     }
 
     #[test]
+    fn results(a: Result<u32, String>, b: Vec<Result<(), i8>>, c: bool, d: Vec<bool>) {
+        roundtrip(a);
+        roundtrip(b);
+        roundtrip(c);
+        roundtrip(d);
+    }
+
+    #[test]
+    fn net_addresses(v4: [u8; 4], v6: [u8; 16], port: u16, flowinfo: u32, scope_id: u32) {
+        use core::net::*;
+        let v4 = Ipv4Addr::from(v4);
+        let v6 = Ipv6Addr::from(v6);
+        roundtrip(v4);
+        roundtrip(v6);
+        roundtrip(IpAddr::V4(v4));
+        roundtrip(IpAddr::V6(v6));
+        roundtrip(SocketAddr::new(IpAddr::V4(v4), port));
+        roundtrip(SocketAddr::V6(SocketAddrV6::new(v6, port, flowinfo, scope_id)));
+    }
+
+    /// Same encoding as the equivalent derived enum
+    #[test]
+    fn ip_addr_encoding(v4: [u8; 4]) {
+        let (enum_data, _) = pack(core::net::IpAddr::from(v4));
+        let (result_data, _) = pack(Ok::<_, [u8; 16]>(v4));
+        prop_assert_eq!(enum_data, result_data);
+    }
+
+    #[test]
+    fn durations(secs: u64, nanos in 0u32..1_000_000_000) {
+        roundtrip(core::time::Duration::new(secs, nanos));
+    }
+
+    #[test]
+    fn invalid_values_fail(b in 2u8.., nanos in 1_000_000_000u32..) {
+        let bad_bool: Result<bool, _> = unpack(&[b], Vec::new(), &UnpackConfig::default());
+        prop_assert!(matches!(bad_bool, Err(UnpackError::InvalidValue)));
+        let mut data = Vec::new();
+        data.extend_from_slice(&0u64.to_le_bytes());
+        data.extend_from_slice(&nanos.to_le_bytes());
+        let bad_duration: Result<core::time::Duration, _> = unpack(&data, Vec::new(), &UnpackConfig::default());
+        prop_assert!(matches!(bad_duration, Err(UnpackError::InvalidValue)));
+    }
+
+    #[test]
     fn tuples(a: (u8,), b: (u16, String), c: (u32, (i64, Vec<u8>), String)) {
         roundtrip(());
         roundtrip(a);
@@ -393,6 +438,7 @@ enum Any {
     Mixed((String, Token, Vec<(Token, u8)>)),
     Array([WithAux; 3]),
     Optional(Option<WithAux>),
+    Fallible(Result<WithAux, (u8, WithAux)>),
 }
 
 fn with_aux() -> impl Strategy<Value = WithAux> {
@@ -417,6 +463,7 @@ fn any_value() -> impl Strategy<Value = Any> {
         prop::collection::vec(with_aux(), 0..4).prop_map(Any::Many),
         [with_aux(), with_aux(), with_aux()].prop_map(Any::Array),
         prop::option::of(with_aux()).prop_map(Any::Optional),
+        prop::result::maybe_ok(with_aux(), (any::<u8>(), with_aux())).prop_map(Any::Fallible),
         (
             any::<String>(),
             any::<u32>(),

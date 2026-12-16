@@ -1,4 +1,6 @@
 use alloc::{string::String, vec::Vec};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+use core::time::Duration;
 
 use crate::{
     RpcTransferFormat, UnpackConfig,
@@ -237,6 +239,135 @@ impl<A, T: RpcTransferFormat<A>> RpcTransferFormat<A> for Option<T> {
         }
     }
 }
+
+/// Encoded like a derived enum: a `u32` variant index (`Ok` = 0, `Err` = 1),
+/// then the value.
+impl<A, T: RpcTransferFormat<A>, E: RpcTransferFormat<A>> RpcTransferFormat<A> for Result<T, E> {
+    fn pack<D: PushData, X: PushAuxiliary<A>>(
+        self, data: &mut D, auxiliary: &mut X,
+    ) -> Result<(), PackError<Self>> {
+        let start = Mark::new(data, auxiliary);
+        let index: u32 = match self {
+            Ok(_) => 0,
+            Err(_) => 1,
+        };
+        if let Err(err) = RpcTransferFormat::<A>::pack(index, data, auxiliary) {
+            return Err(PackError::new(err.kind, self));
+        }
+        let result = match self {
+            Ok(value) => value.pack(data, auxiliary).map_err(|err| err.map(Ok)),
+            Err(value) => value.pack(data, auxiliary).map_err(|err| err.map(Err)),
+        };
+        result.map_err(|err| {
+            // The index wrote no auxiliary items, so this drops nothing
+            rewind(start, data, auxiliary);
+            err
+        })
+    }
+
+    fn unpack<D: PullData, X: PullAuxiliary<A>>(
+        data: &mut D, auxiliary: &mut X, config: &UnpackConfig,
+    ) -> Result<Self, UnpackError> {
+        match <u32 as RpcTransferFormat<A>>::unpack(data, auxiliary, config)? {
+            0 => Ok(Ok(T::unpack(data, auxiliary, config)?)),
+            1 => Ok(Err(E::unpack(data, auxiliary, config)?)),
+            _ => Err(UnpackError::InvalidVariant),
+        }
+    }
+}
+
+/// A single byte, 0 or 1
+impl<A> RpcTransferFormat<A> for bool {
+    fn pack<D: PushData, X: PushAuxiliary<A>>(
+        self, data: &mut D, auxiliary: &mut X,
+    ) -> Result<(), PackError<Self>> {
+        RpcTransferFormat::<A>::pack(self as u8, data, auxiliary).map_err(|err| err.map(|_| self))
+    }
+
+    fn unpack<D: PullData, X: PullAuxiliary<A>>(
+        data: &mut D, auxiliary: &mut X, config: &UnpackConfig,
+    ) -> Result<Self, UnpackError> {
+        match <u8 as RpcTransferFormat<A>>::unpack(data, auxiliary, config)? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(UnpackError::InvalidValue),
+        }
+    }
+}
+
+/// Plain data types encoded as another type: `$wire` must hold any `$t`.
+/// Unpacking with `$from_wire` may fail with `UnpackError`.
+macro_rules! impl_via {
+    ($t:ty, $wire:ty, $to_wire:expr, $from_wire:expr) => {
+        impl<A> RpcTransferFormat<A> for $t {
+            fn pack<D: PushData, X: PushAuxiliary<A>>(
+                self, data: &mut D, auxiliary: &mut X,
+            ) -> Result<(), PackError<Self>> {
+                let wire: $wire = ($to_wire)(self);
+                // Plain data, so the value can be given back as-is
+                RpcTransferFormat::<A>::pack(wire, data, auxiliary).map_err(|err| err.map(|_| self))
+            }
+
+            fn unpack<D: PullData, X: PullAuxiliary<A>>(
+                data: &mut D, auxiliary: &mut X, config: &UnpackConfig,
+            ) -> Result<Self, UnpackError> {
+                let wire = <$wire as RpcTransferFormat<A>>::unpack(data, auxiliary, config)?;
+                ($from_wire)(wire)
+            }
+        }
+    };
+}
+
+// Seconds and nanoseconds; nanoseconds must be below 1e9
+impl_via!(Duration, (u64, u32), |d: Duration| (d.as_secs(), d.subsec_nanos()), |(secs, nanos)| {
+    if nanos >= 1_000_000_000 {
+        return Err(UnpackError::InvalidValue);
+    }
+    Ok(Duration::new(secs, nanos))
+});
+
+// Addresses as their octets, in network order
+impl_via!(Ipv4Addr, [u8; 4], |a: Ipv4Addr| a.octets(), |o: [u8; 4]| Ok(Ipv4Addr::from(o)));
+impl_via!(Ipv6Addr, [u8; 16], |a: Ipv6Addr| a.octets(), |o: [u8; 16]| Ok(Ipv6Addr::from(o)));
+// Like a derived enum `{ V4(Ipv4Addr), V6(Ipv6Addr) }`
+impl_via!(
+    IpAddr,
+    Result<Ipv4Addr, Ipv6Addr>,
+    |a: IpAddr| match a {
+        IpAddr::V4(a) => Ok(a),
+        IpAddr::V6(a) => Err(a),
+    },
+    |w: Result<Ipv4Addr, Ipv6Addr>| Ok(match w {
+        Ok(a) => IpAddr::V4(a),
+        Err(a) => IpAddr::V6(a),
+    })
+);
+impl_via!(
+    SocketAddrV4,
+    (Ipv4Addr, u16),
+    |a: SocketAddrV4| (*a.ip(), a.port()),
+    |(ip, port)| Ok(SocketAddrV4::new(ip, port))
+);
+// Address, port, flow info and scope id
+impl_via!(
+    SocketAddrV6,
+    (Ipv6Addr, u16, u32, u32),
+    |a: SocketAddrV6| (*a.ip(), a.port(), a.flowinfo(), a.scope_id()),
+    |(ip, port, flowinfo, scope_id)| Ok(SocketAddrV6::new(ip, port, flowinfo, scope_id))
+);
+// Like a derived enum `{ V4(SocketAddrV4), V6(SocketAddrV6) }`
+impl_via!(
+    SocketAddr,
+    Result<SocketAddrV4, SocketAddrV6>,
+    |a: SocketAddr| match a {
+        SocketAddr::V4(a) => Ok(a),
+        SocketAddr::V6(a) => Err(a),
+    },
+    |w: Result<SocketAddrV4, SocketAddrV6>| Ok(match w {
+        Ok(a) => SocketAddr::V4(a),
+        Err(a) => SocketAddr::V6(a),
+    })
+);
 
 impl<A> RpcTransferFormat<A> for () {
     fn pack<D: PushData, X: PushAuxiliary<A>>(

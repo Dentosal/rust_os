@@ -1,7 +1,6 @@
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
-use libd7::ipc;
 use libd7::net::d7net::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -69,7 +68,7 @@ impl Interface {
             packet.push(0);
         }
 
-        ipc::publish("nic/send", &packet).expect("Delivery failed");
+        crate::send_frame(&packet);
 
         self.arp_probe_ok = true; // TODO: timeout
         println!("Interface {:?} online", self.mac_addr);
@@ -107,7 +106,7 @@ impl Interface {
                 packet.push(0);
             }
 
-            ipc::publish("nic/send", &packet).expect("Delivery failed");
+            crate::send_frame(&packet);
         }
     }
 

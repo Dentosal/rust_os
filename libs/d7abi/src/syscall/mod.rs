@@ -64,7 +64,7 @@ pub enum SyscallErrorCode {
     /// Given buffer is too small
     ipc_buffer_too_small,
     /// Permission error
-    ipc_permission_error,
+    cap_permission_error,
     /// Attempting to use too many capabilities in a single ipc call
     ipc_too_many_caps,
     /// Invalid UTF-8

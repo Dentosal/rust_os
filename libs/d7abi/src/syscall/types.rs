@@ -10,6 +10,20 @@ bitflags! {
     }
 }
 
+bitflags! {
+    /// Permissions any capability can have.
+    /// Used as the generic permission mask of `cap_duplicate`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct CapPermissions: u8 {
+        /// Can make copies
+        const DUPLICATE     = (1 << 0);
+        /// Can send over IPC
+        const TRANSFER      = (1 << 1);
+        /// Can send over IPC only once
+        const TRANSFER_ONCE = (1 << 2);
+    }
+}
+
 #[derive(Debug, TryFromPrimitive)]
 #[repr(u64)]
 pub enum MintPermissions {

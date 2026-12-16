@@ -8,15 +8,44 @@ extern crate alloc;
 #[macro_use]
 extern crate libd7;
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
-use hashbrown::HashMap;
+use core::cell::RefCell;
 
+use d7_daemon_net_api::UplinkClient;
 use libd7::env;
-use libd7::net::d7net::MacAddr;
-use libd7::{ipc, process::ProcessId, select, syscall};
+use libd7::ipc::protocols::NicSendServerBuilder;
+use libd7::{bootstrap, select, syscall};
 
 mod dma;
 mod rtl8139;
+
+/// netd's uplink, through the service directory.
+/// Waits until netd has registered it.
+fn connect_uplink() -> Option<UplinkClient> {
+    let Some(srv_dir) = bootstrap::srv_dir() else {
+        log::warn!("rtl: no service directory");
+        return None;
+    };
+    let tx = match srv_dir.lookup("netd/uplink") {
+        Ok(Some(tx)) => tx,
+        Ok(None) => {
+            log::warn!("rtl: netd uplink not found");
+            return None;
+        },
+        Err(err) => {
+            log::warn!("rtl: netd uplink lookup failed: {:?}", err);
+            return None;
+        },
+    };
+    match UplinkClient::connect_public(&tx) {
+        Ok(uplink) => Some(uplink),
+        Err(err) => {
+            log::warn!("rtl: connecting to netd uplink failed: {:?}", err);
+            None
+        },
+    }
+}
 
 #[unsafe(no_mangle)]
 fn main() -> ! {
@@ -27,17 +56,37 @@ fn main() -> ! {
 
     let pci_device: d7pci::Device = serde_json::from_str(&device_info_json).unwrap();
 
-    // Initialize the driver
-    let mut device = unsafe { rtl8139::RTL8139::new(pci_device) };
+    // Initialize the driver. In a `RefCell`, as both the IRQ handling
+    // and the `NicSend` server use it, from this thread.
+    let device = RefCell::new(unsafe { rtl8139::RTL8139::new(pci_device) });
+    let mac_addr = device.borrow().mac_addr();
 
     // Subscribe to hardware events
     // TODO: dynamic IRQ detection (in kernel?)
     // TODO: device.irq vs 11 vs 17?
     let irq = syscall::irq_subscribe(11).unwrap();
 
-    // Subscribe to client requests
-    // let get_mac: ipc::Server<(), MacAddr> = ipc::Server::exact("nic/rtl8139/mac").unwrap();
-    // let send = ipc::UnreliableSubscription::<Vec<u8>>::exact("nic/send").unwrap();
+    // Outgoing packets from netd
+    let nic = NicSendServerBuilder {
+        send: Box::new(|packet: Vec<u8>| {
+            log::debug!("rtl: SEND PKT");
+            // Sending panics on these, and they come from another process
+            if packet.len() > rtl8139::PACKET_SIZE_MAX {
+                log::warn!("rtl: dropping a too large packet ({} bytes)", packet.len());
+                return;
+            }
+            device.borrow_mut().send(&packet);
+        }),
+    }
+    .start();
+
+    // Register with netd. Without it, received packets are dropped.
+    let uplink = connect_uplink();
+    if let Some(uplink) = &uplink {
+        if let Err(err) = uplink.register(mac_addr, nic.make_client()) {
+            log::warn!("rtl: registering with netd failed: {:?}", err);
+        }
+    }
 
     log::debug!("rtl Ready");
 
@@ -45,18 +94,21 @@ fn main() -> ! {
         select! {
             one(irq) => {
                 log::debug!("rtl: IRQ NOTIFY");
-                let received_packets = device.notify_irq();
+                let received_packets = device.borrow_mut().notify_irq();
                 for packet in received_packets {
-                    // ipc::deliver("netd/received", &packet).unwrap();
-                    todo!("recv");
+                    let Some(uplink) = &uplink else {
+                        log::trace!("rtl: no uplink, dropping a packet");
+                        continue;
+                    };
+                    if let Err(err) = uplink.received(packet) {
+                        log::warn!("rtl: delivering a packet to netd failed: {:?}", err);
+                    }
                 }
+            },
+            one(nic.receiver()) => match nic.receiver().receive() {
+                Ok((data, caps, badge)) => nic.on_message(data, caps, badge),
+                Err(err) => log::warn!("rtl: receiving from netd failed: {:?}", err),
             }
-            // one(get_mac) => get_mac.handle(|()| Ok(device.mac_addr())).unwrap(),
-            // one(send) => {
-            //     let packet: Vec<u8> = send.receive().unwrap();
-            //     log::debug!("rtl: SEND PKT");
-            //     device.send(&packet);
-            // }
         }
     }
 }

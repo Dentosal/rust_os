@@ -1,5 +1,15 @@
 //! `#[service]` attribute for RPC services over libd7 IPC.
 //! Use through `libd7::ipc::service`. The generated code refers to libd7
+//!
+//! Method attributes, which only change the server side:
+//! - `#[deferred]`: the method doesn't reply when its handler returns.
+//!   The handler gets a `libd7::ipc::DeferredReply` as an extra last argument,
+//!   and replies through it later. For the client, such a call is like any other.
+//! - `#[with_badge]`: the handler gets the caller's badge as an extra first argument.
+//!
+//! Each client has a badge of its own, as replies are routed by badge.
+//! A server's public sender (`make_public_client`) can be shared instead:
+//! it can't be used for calls, only to get a client sender (`connect_public`).
 
 #![deny(unused_must_use, unsafe_code)]
 #![deny(
@@ -88,6 +98,38 @@ fn wire_arg(ty: &syn::Type) -> syn::Result<WireArg<'_>> {
     }
 }
 
+/// Method attributes of the macro
+#[derive(Default)]
+struct MethodAttrs {
+    deferred: bool,
+    with_badge: bool,
+}
+
+fn method_attrs(attrs: &[syn::Attribute]) -> syn::Result<MethodAttrs> {
+    let mut result = MethodAttrs::default();
+    for attr in attrs {
+        let flag = if attr.path().is_ident("deferred") {
+            &mut result.deferred
+        } else if attr.path().is_ident("with_badge") {
+            &mut result.with_badge
+        } else {
+            // E.g. doc comments
+            continue;
+        };
+        if !matches!(attr.meta, syn::Meta::Path(_)) {
+            return Err(syn::Error::new(
+                attr.span(),
+                "The attribute does not take any arguments.",
+            ));
+        }
+        if *flag {
+            return Err(syn::Error::new(attr.span(), "Duplicate attribute."));
+        }
+        *flag = true;
+    }
+    Ok(result)
+}
+
 #[proc_macro_attribute]
 pub fn service(
     attr: proc_macro::TokenStream, item: proc_macro::TokenStream,
@@ -148,6 +190,11 @@ pub fn service(
                     .into();
                 }
 
+                let MethodAttrs { deferred, with_badge } = match method_attrs(&trait_item_fn.attrs) {
+                    Ok(attrs) => attrs,
+                    Err(err) => return err.to_compile_error().into(),
+                };
+                let badge_type = with_badge.then(|| quote::quote! { u64, });
                 let ident = trait_item_fn.sig.ident;
                 // Only types, as feature(named_fn_trait_parameters) is not stable yet
                 let input_types = match fn_arg_types(&trait_item_fn.sig.inputs) {
@@ -156,8 +203,27 @@ pub fn service(
                 };
                 let output = trait_item_fn.sig.output;
 
-                server_builder_fields.push(quote::quote! {
-                    pub #ident: ::alloc::boxed::Box<dyn Fn(#(#input_types),*) #output + 'a>,
+                // Deferred handlers get the reply as the last argument, and return nothing
+                let deferred_output_type = match (&output, deferred) {
+                    (_, false) => None,
+                    (syn::ReturnType::Type(_, t), true) => Some(t.clone()),
+                    (syn::ReturnType::Default, true) => {
+                        return syn::Error::new(
+                            ident.span(),
+                            "`#[deferred]` methods must return a value: without one, there is no reply to defer.",
+                        )
+                        .to_compile_error()
+                        .into();
+                    },
+                };
+
+                server_builder_fields.push(match &deferred_output_type {
+                    None => quote::quote! {
+                        pub #ident: ::alloc::boxed::Box<dyn Fn(#badge_type #(#input_types),*) #output + 'a>,
+                    },
+                    Some(t) => quote::quote! {
+                        pub #ident: ::alloc::boxed::Box<dyn Fn(#badge_type #(#input_types,)* ::libd7::ipc::DeferredReply<#t>) + 'a>,
+                    },
                 });
 
                 let wire_args = match input_types
@@ -183,7 +249,11 @@ pub fn service(
                         None => quote::quote! { args.#index },
                     }
                 });
-                let pass_args = quote::quote! { #(#pass_args),* };
+                let pass_args: Vec<proc_macro2::TokenStream> = with_badge
+                    .then(|| quote::quote! { badge })
+                    .into_iter()
+                    .chain(pass_args)
+                    .collect();
 
                 let i: u16 = method_index_arms
                     .len()
@@ -193,33 +263,45 @@ pub fn service(
                     panic!("Too many methods");
                 }
 
-                let send_return = match output {
-                    syn::ReturnType::Default => quote::quote! {},
-                    syn::ReturnType::Type(_, ref t) => quote::quote! {
-                        // The handler has returned, so borrowing the clients is fine here
-                        let clients = self.state.clients.borrow();
-                        let Some(client) = clients.get(&badge) else {
-                            ::libd7::log::warn!("No return channel registered");
-                            return;
+                let invoke = match &deferred_output_type {
+                    None => {
+                        let send_return = match &output {
+                            syn::ReturnType::Default => quote::quote! {},
+                            syn::ReturnType::Type(_, t) => quote::quote! {
+                                // The handler has returned, so borrowing the clients is fine here
+                                let clients = self.state.clients.borrow();
+                                let Some(return_tx) = clients.get(&badge) else {
+                                    ::libd7::log::warn!("No return channel registered");
+                                    return;
+                                };
+                                let output: #t = output; // sanity typecheck
+                                ::libd7::ipc::send_reply(return_tx, output);
+                            },
                         };
-                        let output: #t = output; // sanity typecheck
-                        // The reply is the bare output value
-                        let (data, caps) = match ::libd7::d7rpc::ipc_pack::<_, ::libd7::capability::RawCapability>(output) {
-                            Ok((data, caps)) => (data, caps),
-                            Err(err) => {
-                                // TODO: tell the client; for now the output is dropped
-                                ::libd7::log::warn!("Failed to pack reply: {:?}", err.kind);
+                        quote::quote! {
+                            let output = (self.impls.#ident)(#(#pass_args),*);
+                            // Send return message if any
+                            #send_return
+                        }
+                    },
+                    Some(t) => quote::quote! {
+                        // The reply holds its own copy of the return channel,
+                        // and the borrow ends before the handler is called
+                        let reply = {
+                            let clients = self.state.clients.borrow();
+                            let Some(return_tx) = clients.get(&badge) else {
+                                ::libd7::log::warn!("No return channel registered");
                                 return;
+                            };
+                            match ::libd7::ipc::DeferredReply::<#t>::new(return_tx, badge) {
+                                Ok(reply) => reply,
+                                Err(code) => {
+                                    ::libd7::log::warn!("Failed to copy return channel: {:?}", code);
+                                    return;
+                                }
                             }
                         };
-                        if let Err(err) = client.send(
-                            &data,
-                            caps.into_iter().map(::libd7::ipc::SendCap::Move),
-                            true,
-                        ) {
-                            // TODO: the returned capabilities are dropped (deleted)
-                            ::libd7::log::warn!("Failed to send reply: {:?}", err.code);
-                        }
+                        (self.impls.#ident)(#(#pass_args,)* reply);
                     },
                 };
 
@@ -236,9 +318,7 @@ pub fn service(
                             return;
                         };
                         // Invoke method
-                        let output = (self.impls.#ident)(#pass_args);
-                        // Send return message if any
-                        #send_return
+                        #invoke
                     },
                 });
 
@@ -298,7 +378,8 @@ pub fn service(
                             let (data, caps, _badge) = output_rx
                                 .receive()
                                 .map_err(|code| ::libd7::ipc::CallError::Reply(::libd7::ipc::ReplyError::Receive(code)))?;
-                            let reply: #t = ::libd7::d7rpc::ipc_unpack(&data, caps).expect("TODO");
+                            let reply: #t = ::libd7::d7rpc::ipc_unpack(&data, caps)
+                                .map_err(|err| ::libd7::ipc::CallError::Reply(::libd7::ipc::ReplyError::Unpack(err)))?;
                             Ok(reply)
                         },
                     ),
@@ -408,6 +489,11 @@ pub fn service(
                 };
                 // Invoke the correct method, translating arguments
                 let method_index = u16::from_le_bytes(method_index_data);
+                // The public sender is shared, so it has no return channel of its own
+                if badge == ::libd7::ipc::PUBLIC_BADGE && method_index != u16::MAX {
+                    ::libd7::log::warn!("Call on the public sender: connect first (connect_public)");
+                    return;
+                }
                 match method_index {
                     #(#method_index_arms)*
                     u16::MAX => {
@@ -421,13 +507,24 @@ pub fn service(
                             return;
                         };
 
+                        let public = badge == ::libd7::ipc::PUBLIC_BADGE;
                         match call {
+                            ProtocolInternalCall::RegisterReturn(_) if public => {
+                                ::libd7::log::warn!("RegisterReturn on the public sender: connect first");
+                            },
                             ProtocolInternalCall::RegisterReturn(return_tx) => {
                                 // Borrow ends with this statement
                                 let old = self.state.clients.borrow_mut().insert(badge, return_tx);
                                 if old.is_some() {
                                     ::libd7::log::warn!("RegisterReturn called again");
                                 }
+                            },
+                            ProtocolInternalCall::MintNewClient(reply_tx) => {
+                                if !public {
+                                    ::libd7::log::warn!("MintNewClient on a client sender: only on the public one");
+                                    return;
+                                }
+                                ::libd7::ipc::send_reply(&reply_tx, self.make_client());
                             },
                         }
                     },
@@ -438,10 +535,23 @@ pub fn service(
                 }
             }
 
+            /// A new client sender, with a badge of its own.
+            ///
+            /// Replies are routed by badge, so the sender is minted without the
+            /// DUPLICATE permission: copies would share the badge, and get each other's replies.
             pub fn make_client(&self) -> ::libd7::ipc::Sender {
                 let id = self.state.next_client_id.get();
                 self.state.next_client_id.set(id.strict_add(1));
                 self.rx.mint(id, ::libd7::d7abi::MintPermissions::Transfer)
+                    .expect("TODO: error handling?")
+            }
+
+            /// The public sender: unlike client senders, it can be shared.
+            /// It can't be used for calls, only to connect with `connect_public`,
+            /// which gives the caller a client sender of its own.
+            /// Has the DUPLICATE permission, so that it can be handed out.
+            pub fn make_public_client(&self) -> ::libd7::ipc::Sender {
+                self.rx.mint(::libd7::ipc::PUBLIC_BADGE, ::libd7::d7abi::MintPermissions::All)
                     .expect("TODO: error handling?")
             }
 
@@ -458,7 +568,9 @@ pub fn service(
                 use ::libd7::{capability::{Capability, RawCapability}, ipc::ProtocolInternalCall};
 
                 let return_rx = ::libd7::ipc::Receiver::new();
-                let return_tx = return_rx.mint(0, ::libd7::d7abi::MintPermissions::Transfer)?;
+                // DUPLICATE, so that `#[deferred]` methods can keep a copy to reply later
+                // TODO: TRANSFER | DUPLICATE once minting takes a permission mask
+                let return_tx = return_rx.mint(0, ::libd7::d7abi::MintPermissions::All)?;
                 let call = ProtocolInternalCall::RegisterReturn(return_tx);
                 let (data, caps) = ::libd7::d7rpc::ipc_pack::<_, RawCapability>((u16::MAX, call)).unwrap();
                 tx.send(
@@ -467,6 +579,27 @@ pub fn service(
                     true
                 ).map_err(|s| s.code)?;
                 Ok(Self { tx, return_rx })
+            }
+
+            /// Connect through the server's public sender: asks for a client sender
+            /// with a badge of its own, and connects with it.
+            pub fn connect_public(public_tx: &::libd7::ipc::Sender) -> Result<Self, ::libd7::ipc::ConnectError> {
+                use ::libd7::{capability::RawCapability, ipc::ProtocolInternalCall};
+
+                // Only for the reply with the client sender
+                let reply_rx = ::libd7::ipc::Receiver::new();
+                let reply_tx = reply_rx.mint(0, ::libd7::d7abi::MintPermissions::Transfer)?;
+                let call = ProtocolInternalCall::MintNewClient(reply_tx);
+                let (data, caps) = ::libd7::d7rpc::ipc_pack::<_, RawCapability>((u16::MAX, call)).unwrap();
+                public_tx.send(
+                    &data,
+                    caps.into_iter().map(::libd7::ipc::SendCap::Move),
+                    true
+                ).map_err(|s| s.code)?;
+                let (data, caps, _badge) = reply_rx.receive()?;
+                let tx: ::libd7::ipc::Sender = ::libd7::d7rpc::ipc_unpack(&data, caps)
+                    .map_err(::libd7::ipc::ConnectError::Unpack)?;
+                Ok(Self::connect(tx)?)
             }
 
             fn _prepare_rx(&self) -> Result<&::libd7::ipc::Receiver, !> {
@@ -495,7 +628,9 @@ pub fn service(
                 use ::libd7::{capability::{Capability, RawCapability}, ipc::ProtocolInternalCall};
 
                 let return_rx = ::libd7::ipc::Receiver::new();
-                let return_tx = return_rx.mint(0, ::libd7::d7abi::MintPermissions::Transfer)?;
+                // DUPLICATE, so that `#[deferred]` methods can keep a copy to reply later
+                // TODO: TRANSFER | DUPLICATE once minting takes a permission mask
+                let return_tx = return_rx.mint(0, ::libd7::d7abi::MintPermissions::All)?;
                 let call = ProtocolInternalCall::RegisterReturn(return_tx);
                 let (data, caps) = ::libd7::d7rpc::ipc_pack::<_, RawCapability>((u16::MAX, call)).unwrap();
                 self.tx.send(

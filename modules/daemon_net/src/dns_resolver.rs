@@ -1,22 +1,20 @@
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use libd7::net::d7net::*;
-use libd7::{ipc, random};
+use libd7::{ipc::DeferredReply, random};
 
 use crate::{NET_STATE, ports};
 
+use d7_daemon_net_api::dns::*;
+
 /// TODO: make configurable
 const DEFAULT_NAMESERVERS: &[Ipv4Addr] = &[Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(1, 0, 0, 1)];
-
-pub type Query = (String, dns::QueryType);
-pub type Answer = Result<Vec<dns::QueryResult>, dns::NxDomain>;
 
 pub struct DnsResolver {
     servers: Vec<Ipv4Addr>,
     /// TODO: cache?
     /// TODO: timeout and retrying
-    pending_requests: Vec<(u16, Query, ipc::ReplyCtx<Answer>)>,
+    pending_requests: Vec<(u16, Query, DeferredReply<Answer>)>,
 }
 
 impl DnsResolver {
@@ -35,20 +33,21 @@ impl DnsResolver {
                     .extract_if(.., |(req_id, q, _)| {
                         (*req_id, &*q) == (reply.req_id, &reply.query)
                     })
-                    .for_each(|(_, _, rctx)| {
-                        let _ = rctx.reply(
+                    .for_each(|(_, _, user_reply)| {
+                        // Failures are logged; the caller may be gone
+                        user_reply.reply(
                             reply
                                 .records
                                 .clone()
                                 .map(|v| v.into_iter().map(|(_, _, c)| c).collect()),
-                        ); // Ignore caller errors
+                        );
                     });
             },
             Err(err) => log::warn!("DNS server replied with an error {:?}", err),
         }
     }
 
-    pub fn user_resolve(&mut self, rctx: ipc::ReplyCtx<Answer>, query: Query) {
+    pub fn user_resolve(&mut self, user_reply: DeferredReply<Answer>, query: Query) {
         log::debug!("Resolve {:?}", query);
 
         let req_id = u16::from_le_bytes(random::fast_arr());
@@ -59,11 +58,12 @@ impl DnsResolver {
 
         match r {
             Ok(()) => {
-                self.pending_requests.push((req_id, query, rctx));
+                self.pending_requests.push((req_id, query, user_reply));
             },
             Err(SendError) => {
                 log::warn!("Send failed");
-                let _ = rctx.nack(); // Ignore caller errors
+                // TODO: a distinct error: this isn't the nameserver's answer
+                user_reply.reply(Err(dns::NxDomain));
             },
         }
     }
@@ -96,8 +96,7 @@ fn try_send(dst_ip: Ipv4Addr, payload: Vec<u8>) -> Result<(), SendError> {
         packet.push(0);
     }
 
-    ipc::publish("nic/send", &packet).map_err(|_| SendError)?;
-    Ok(())
+    crate::try_send_frame(&packet).map_err(|_| SendError)
 }
 
 struct SendError;

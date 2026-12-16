@@ -141,7 +141,7 @@ mod bmcr {
     pub const DUPLEX: u16 = 0x0100;
 }
 
-const PACKET_SIZE_MAX: usize = 0x600;
+pub const PACKET_SIZE_MAX: usize = 0x600;
 const PACKET_SIZE_MIN: usize = 0x16;
 
 const RX_BUFFER_SIZE: usize = 32768;

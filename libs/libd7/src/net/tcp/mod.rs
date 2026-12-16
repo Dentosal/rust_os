@@ -1,22 +1,28 @@
-use alloc::string::String;
-
 use d7net::{Ipv4Addr, SocketAddr};
 
 use crate::{
-    ipc,
-    net::{NetworkError, ToSocketAddrs},
+    ipc::{CallError, RpcError},
+    net::{NetworkError, ToSocketAddrs, with_netd},
     syscall::SyscallErrorCode,
 };
 
 pub mod socket_ipc_protocol;
 
 use self::socket_ipc_protocol as proto;
+use self::socket_ipc_protocol::TcpSocketClient;
 
 #[derive(Debug)]
 pub enum Error {
     Bind(proto::BindError),
     Protocol(proto::Error),
     Syscall(SyscallErrorCode),
+    /// Calling netd failed
+    Rpc(RpcError),
+}
+impl<R> From<CallError<R>> for Error {
+    fn from(e: CallError<R>) -> Error {
+        Self::Rpc(e.into())
+    }
 }
 impl From<proto::BindError> for Error {
     fn from(e: proto::BindError) -> Error {
@@ -39,22 +45,26 @@ impl From<SyscallErrorCode> for Error {
     }
 }
 
-/// A TCP connection
+/// A TCP socket in netd
 struct SocketInner {
-    topic: String,
+    client: TcpSocketClient,
 }
 impl SocketInner {
     fn new(bind: SocketAddr) -> Result<Self, Error> {
-        todo!();
-        // let r: Result<String, proto::BindError> =
-        //     ipc::request("netd/newsocket/tcp", proto::Bind(bind))?;
-        // Ok(Self { topic: r? })
+        // Reaching netd, calling it, and binding
+        let tx = with_netd(|netd| netd.new_socket_tcp(proto::Bind(bind)))???;
+        Self::connect(tx)
+    }
+
+    /// Socket from its sender, e.g. an accepted connection
+    fn connect(tx: crate::ipc::Sender) -> Result<Self, Error> {
+        Ok(Self {
+            client: TcpSocketClient::connect(tx)?,
+        })
     }
 
     fn request(&self, request: proto::Request) -> Result<proto::Reply, Error> {
-        todo!();
-        // let r: Result<proto::Reply, proto::Error> = ipc::request(&self.topic, request)?;
-        // Ok(r?)
+        Ok(self.client.request(request)??)
     }
 }
 
@@ -83,11 +93,11 @@ impl Stream {
                 .next()
                 .ok_or(NetworkError::InvalidSocketAddr)?,
         })?;
-        assert!(r == proto::Reply::NoData, "Invalid reply variant");
+        assert!(matches!(r, proto::Reply::NoData), "Invalid reply variant");
         Ok(Self { inner })
     }
 
-    pub fn state(&self) -> Result<d7net::tcp::state::ConnectionState, Error> {
+    pub fn state(&self) -> Result<proto::ConnectionState, Error> {
         let r = self.inner.request(proto::Request::GetState)?;
         let proto::Reply::State(state) = r else {
             unreachable!("Invalid reply variant");
@@ -98,30 +108,30 @@ impl Stream {
     /// Close outgoing data stream
     pub fn shutdown(&self) -> Result<(), Error> {
         let r = self.inner.request(proto::Request::Shutdown)?;
-        assert!(r == proto::Reply::NoData, "Invalid reply variant");
+        assert!(matches!(r, proto::Reply::NoData), "Invalid reply variant");
         Ok(())
     }
 
     pub fn close(&self) -> Result<(), Error> {
         let r = self.inner.request(proto::Request::Close)?;
-        assert!(r == proto::Reply::NoData, "Invalid reply variant");
+        assert!(matches!(r, proto::Reply::NoData), "Invalid reply variant");
         Ok(())
     }
 
     pub fn abort(&self) -> Result<(), Error> {
         let r = self.inner.request(proto::Request::Abort)?;
-        assert!(r == proto::Reply::NoData, "Invalid reply variant");
+        assert!(matches!(r, proto::Reply::NoData), "Invalid reply variant");
         Ok(())
     }
 
     pub fn send(&self, data: &[u8]) -> Result<(), Error> {
         let r = self.inner.request(proto::Request::Send(data.to_vec()))?;
-        assert!(r == proto::Reply::NoData, "Invalid reply variant");
+        assert!(matches!(r, proto::Reply::NoData), "Invalid reply variant");
         Ok(())
     }
 
     pub fn recv(&self, buffer: &mut [u8]) -> Result<usize, Error> {
-        let r = self.inner.request(proto::Request::Recv(buffer.len()))?;
+        let r = self.inner.request(proto::Request::Recv(buffer.len() as u64))?;
         let proto::Reply::Recv(data) = r else {
             unreachable!("Invalid reply variant");
         };
@@ -140,7 +150,7 @@ impl Listener {
     pub fn bind(addr: SocketAddr) -> Result<Self, Error> {
         let inner = SocketInner::new(addr)?;
         let r = inner.request(proto::Request::Listen)?;
-        assert!(r == proto::Reply::NoData, "Invalid reply variant");
+        assert!(matches!(r, proto::Reply::NoData), "Invalid reply variant");
         Ok(Self { inner })
     }
 
@@ -151,9 +161,9 @@ impl Listener {
     pub fn accept(&self) -> Result<(Stream, SocketAddr), Error> {
         let r = self.inner.request(proto::Request::Accept)?;
         match r {
-            proto::Reply::Accept { addr, topic } => Ok((
+            proto::Reply::Accept { addr, socket } => Ok((
                 Stream {
-                    inner: SocketInner { topic },
+                    inner: SocketInner::connect(socket)?,
                 },
                 addr,
             )),
@@ -161,7 +171,7 @@ impl Listener {
         }
     }
 
-    pub fn state(&self) -> Result<d7net::tcp::state::ConnectionState, Error> {
+    pub fn state(&self) -> Result<proto::ConnectionState, Error> {
         let r = self.inner.request(proto::Request::GetState)?;
         let proto::Reply::State(state) = r else {
             unreachable!("Invalid reply variant");
@@ -171,7 +181,7 @@ impl Listener {
 
     pub fn close(&self) -> Result<(), Error> {
         let r = self.inner.request(proto::Request::Close)?;
-        assert!(r == proto::Reply::NoData, "Invalid reply variant");
+        assert!(matches!(r, proto::Reply::NoData), "Invalid reply variant");
         Ok(())
     }
 }

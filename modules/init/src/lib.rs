@@ -21,12 +21,12 @@ use serde::{Deserialize, Serialize};
 use libd7::{
     PhysAddr, VirtAddr,
     bootstrap::BootstrapSend,
-    capability::RawCapability,
+    capability::{Capability, RawCapability},
     d7abi::{
         ipc::protocol::{ProcessTerminated, init::InitBootstrap, service::*},
         process::ProcessResult,
     },
-    ipc::{self, Receiver, SendCap, Sender, Transfer, protocols::ServiceDirectoryServerBuilder},
+    ipc::{self, Receiver, SendCap, Transfer, protocols::ServiceDirectoryServerBuilder},
     pinecone,
     process::{Process, ProcessId},
     select,
@@ -86,11 +86,12 @@ fn main() -> ! {
     .start();
 
     let mut srvdir_service = ServiceDirectoryServerBuilder {
-        lookup: Box::new(|name: &str| -> Option<Sender> {
-            match name {
-                "initrd" => Some(initrd_service.make_client()),
+        lookup: Box::new(|_badge, name: &str, reply| {
+            reply.reply(match name {
+                // Public, so that serviced can share it as the "init/initrd" port
+                "initrd" => Some(initrd_service.make_public_client()),
                 _ => None,
-            }
+            })
         }),
     }
     .start();

@@ -53,6 +53,8 @@ pub enum UnpackError {
     TrailingData,
     /// Enum variant index out of range
     InvalidVariant,
+    /// A value that the type can't represent, e.g. a `bool` that isn't 0 or 1
+    InvalidValue,
 }
 
 impl From<DataEmpty> for UnpackError {

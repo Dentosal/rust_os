@@ -17,6 +17,8 @@ panic = "abort"
 [dependencies]
 log = "0.4"
 spin = "0.9"
+d7_init_api = { path = "../init_api" }
+d7_daemon_service_api = { path = "../daemon_service_api" }
 
 [dependencies.hashbrown]
 version = "0.17"

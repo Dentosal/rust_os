@@ -361,6 +361,19 @@ pub unsafe fn cap_delete_raw(cap: u32) -> SyscallResult<()> {
     Ok(())
 }
 
+/// Duplicate a capability
+pub fn cap_duplicate<C>(
+    cap: &C, generic_permissions_mask: u64, specific_permissions_mask: u64,
+) -> SyscallResult<C>
+where C: Capability {
+    unsafe {
+        let slot = syscall!(SyscallNumber::cap_duplicate; cap.cap_slot() as u64, generic_permissions_mask, specific_permissions_mask)?.0;
+        Ok(C::from_raw(RawCapability::from_cap_slot(
+            slot.try_into().expect("Invalid capability slot"),
+        )))
+    }
+}
+
 /// Allocate a memory region of `len` bytes, without mapping it.
 /// `len` must be a multiple of the page size.
 /// The memory is freed once no capabilities or mappings to it remain, in any process.

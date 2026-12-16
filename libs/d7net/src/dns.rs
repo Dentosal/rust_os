@@ -48,6 +48,7 @@ pub enum RCode {
     TryFromPrimitive,
     Serialize,
     Deserialize,
+    d7rpc::RpcTransferFormat,
 )]
 #[repr(u16)]
 pub enum QueryType {
@@ -58,7 +59,7 @@ pub enum QueryType {
     AAAA = 0x001c,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, d7rpc::RpcTransferFormat)]
 pub enum QueryResult {
     A(Ipv4Addr),
     AAAA(Ipv6Addr),
@@ -144,7 +145,9 @@ fn read_name(mut index: usize, data: &[u8]) -> (String, usize) {
     (name, non_compressed_len)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, d7rpc::RpcTransferFormat,
+)]
 pub struct TTL {
     pub seconds: u32,
 }
@@ -157,7 +160,7 @@ pub struct Reply {
 }
 
 /// Marker type for "no such domain" error
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, d7rpc::RpcTransferFormat)]
 pub struct NxDomain;
 
 pub fn parse_reply(data: &[u8]) -> Result<Reply, &str> {

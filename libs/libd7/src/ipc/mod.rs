@@ -1,4 +1,4 @@
-use d7abi::MintPermissions;
+use d7abi::{CapPermissions, MintPermissions};
 pub use d7abi::ipc::*;
 
 use alloc::vec::Vec;
@@ -12,9 +12,15 @@ use crate::{
 
 pub mod protocols;
 mod rpc_call;
+mod rpc_server;
 mod select;
 
-pub use rpc_call::{CallError, NotSentKind, ProtocolInternalCall, ReplyError};
+pub use rpc_call::{
+    CallError, ConnectError, NotSentKind, PUBLIC_BADGE, ProtocolInternalCall, ReplyError, RpcError,
+};
+pub use rpc_server::DeferredReply;
+#[doc(hidden)]
+pub use rpc_server::send_reply;
 
 /// Define an RPC service: generates a server builder, server and clients
 pub use d7rpc_api::service;
@@ -78,13 +84,12 @@ impl Capability for Sender {
     fn into_raw(self) -> RawCapability {
         self.0
     }
-}
-impl Sender {
-    /// # Safety
-    /// `raw` must be a sender capability
-    pub unsafe fn from_raw(raw: RawCapability) -> Self {
+    
+    fn from_raw(raw: RawCapability) -> Self {
         Self(raw)
     }
+}
+impl Sender {
 
     /// # Safety
     /// `cap_slot` must contain a sender capability, and no other handle may own it
@@ -101,6 +106,16 @@ impl Sender {
     pub fn send_nocaps<'a>(&self, data: &[u8], blocking: bool) -> SyscallResult<()> {
         syscall::ipc_send_nocaps(self, data, blocking)
     }
+
+    /// Another sender to the same mailbox, with the same badge.
+    /// It has the permissions of this one that are in `permissions`.
+    /// Requires the DUPLICATE permission.
+    ///
+    /// Sending on a sender needs no permissions, so `CapPermissions::empty()`
+    /// gives a sender that can be used but not copied or passed on.
+    pub fn duplicate(&self, permissions: CapPermissions) -> SyscallResult<Sender> {
+        syscall::cap_duplicate(self, permissions.bits().into(), 0)
+    }
 }
 
 /// Moved as its capability, in the auxiliary stream.
@@ -114,16 +129,16 @@ impl d7rpc::RpcTransferFormat<RawCapability> for Sender {
     ) -> Result<(), d7rpc::error::PackError<Self>> {
         self.into_raw()
             .pack(data, auxiliary)
-            // Safety: the capability was taken from a sender just above
-            .map_err(|err| err.map(|raw| unsafe { Sender::from_raw(raw) }))
+            // The capability was taken from a sender just above
+            .map_err(|err| err.map(Sender::from_raw))
     }
 
     fn unpack<D: d7rpc::io::PullData, X: d7rpc::io::PullAuxiliary<RawCapability>>(
         data: &mut D, auxiliary: &mut X, config: &d7rpc::UnpackConfig,
     ) -> Result<Self, d7rpc::error::UnpackError> {
         let raw = RawCapability::unpack(data, auxiliary, config)?;
-        // Safety: trusts the peer, see above
-        Ok(unsafe { Sender::from_raw(raw) })
+        // Trusts the peer, see above
+        Ok(Sender::from_raw(raw))
     }
 }
 
@@ -140,13 +155,12 @@ impl Capability for Receiver {
     fn into_raw(self) -> RawCapability {
         self.0
     }
-}
-impl Receiver {
-    /// # Safety
-    /// `raw` must be a receiver capability
-    pub unsafe fn from_raw(raw: RawCapability) -> Self {
+    
+    fn from_raw(raw: RawCapability) -> Self {
         Self(raw)
     }
+}
+impl Receiver {
 
     /// # Safety
     /// `cap_slot` must contain a receiver capability, and no other handle may own it
@@ -175,5 +189,12 @@ impl Receiver {
 
     pub fn mint(&self, badge: u64, permissions: MintPermissions) -> SyscallResult<Sender> {
         syscall::ipc_mint(self, badge, permissions)
+    }
+
+    /// Another receiver for the same mailbox.
+    /// It has the permissions of this one that are in `permissions`.
+    /// Requires the DUPLICATE permission.
+    pub fn duplicate(&self, permissions: CapPermissions) -> SyscallResult<Receiver> {
+        syscall::cap_duplicate(self, permissions.bits().into(), 0)
     }
 }

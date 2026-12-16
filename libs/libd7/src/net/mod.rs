@@ -10,7 +10,7 @@ pub mod tcp;
 
 pub use d7net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use crate::ipc;
+use crate::ipc::protocols::NetworkClient;
 use d7net::dns;
 
 /// Used to acknowledge a reliable message
@@ -27,7 +27,19 @@ impl SocketId {
 }
 
 /// Possible errors when sending to or receiving from network
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Deserialize,
+    Serialize,
+    d7rpc::RpcTransferFormat,
+)]
 pub enum NetworkError {
     /// No suitable interfaces available
     NoInterfaces,
@@ -41,6 +53,46 @@ pub enum NetworkError {
     NameResolution,
     /// Socket address was not valid, or did not resolve to any address
     InvalidSocketAddr,
+    /// netd couldn't be reached
+    ServiceUnavailable,
+}
+
+/// netd's `Network` service, connected on first use.
+/// Behind a lock, as a client can only have one call in flight.
+static NETD: spin::Mutex<Option<NetworkClient>> = spin::Mutex::new(None);
+
+/// Call netd's `Network` service.
+/// The lock is held for the call, so `f` must not call this again.
+pub(crate) fn with_netd<R>(f: impl FnOnce(&NetworkClient) -> R) -> Result<R, NetworkError> {
+    let mut netd = NETD.lock();
+    if netd.is_none() {
+        *netd = Some(connect_netd()?);
+    }
+    Ok(f(netd.as_ref().expect("Connected above")))
+}
+
+#[cfg(not(feature = "custom-bootstrap-channel"))]
+fn connect_netd() -> Result<NetworkClient, NetworkError> {
+    let srv_dir = crate::bootstrap::srv_dir().ok_or(NetworkError::ServiceUnavailable)?;
+    // Waits until netd has registered it
+    let tx = match srv_dir.lookup("netd/network") {
+        Ok(Some(tx)) => tx,
+        Ok(None) => return Err(NetworkError::ServiceUnavailable),
+        Err(err) => {
+            log::warn!("netd lookup failed: {:?}", err);
+            return Err(NetworkError::ServiceUnavailable);
+        },
+    };
+    NetworkClient::connect_public(&tx).map_err(|err| {
+        log::warn!("Connecting to netd failed: {:?}", err);
+        NetworkError::ServiceUnavailable
+    })
+}
+
+/// Processes with a custom bootstrap channel have no service directory
+#[cfg(feature = "custom-bootstrap-channel")]
+fn connect_netd() -> Result<NetworkClient, NetworkError> {
+    Err(NetworkError::ServiceUnavailable)
 }
 
 pub trait ToSocketAddrs {
@@ -95,16 +147,14 @@ impl ToSocketAddrs for (&str, u16) {
         } else {
             // Resolve address
             // TODO: ipv6 support
-            let r: Result<Vec<dns::QueryResult>, dns::NxDomain> = todo!();
-            // match ipc::request("netd/dns/resolve", (host, dns::QueryType::A)) {
-            //     Ok(ok) => ok,
-            //     Err(syscall_error) => match syscall_error {
-            //         d7abi::SyscallErrorCode::ipc_delivery_target_nack => {
-            //             return Err(NetworkError::NameResolution);
-            //         },
-            //         other => panic!("Syscall error {:?}", other),
-            //     },
-            // };
+            let r: Result<Vec<dns::QueryResult>, dns::NxDomain> =
+                match with_netd(|netd| netd.dns_resolve(host, dns::QueryType::A))? {
+                    Ok(r) => r,
+                    Err(err) => {
+                        log::warn!("DNS request failed: {:?}", err);
+                        return Err(NetworkError::NameResolution);
+                    },
+                };
 
             #[nested]
             match r {

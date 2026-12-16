@@ -6,6 +6,7 @@ edition = "2018"
 
 [dependencies]
 bitflags = "2"
+d7rpc = { path = "../d7rpc" }
 log = "0.4"
 
 [dependencies.hashbrown]        # HashMap for no_std contexts

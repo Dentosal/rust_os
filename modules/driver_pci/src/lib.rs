@@ -44,39 +44,26 @@ struct ConfigDeviceDriver {
 }
 
 fn fetch_initrd_file(path: &str) -> Option<Vec<u8>> {
-    todo!();
+    let srv_dir = bootstrap::srv_dir().unwrap();
+    let initrd = srv_dir
+        .lookup("init/initrd")
+        .expect("call to lookup failed")
+        .expect("initrd service not found");
+    let client = d7_init_api::InitRDClient::connect_public(&initrd)
+        .expect("initrd connection failed"); // TODO: reuse client?
 
-    //     let srv_dir = bootstrap::srv_dir().unwrap();
-    // let initrd = srv_dir.lookup("initrd").expect("initrd service not found");
-    // let client = d7_init_api::InitRDClient::connect(initrd);
+    let (len, cap) = client.read(path).expect("initrd messaging failed")?;
+    let len = len as usize;
 
-    // let rx = syscall::ipc_make_mailbox().unwrap();
-    // let tx = rx.mint(0).unwrap();
-    // // TODO: service resolution here
-    // let bd_srv_dir_tx = bootstrap::srv_dir().unwrap();
-    // syscall::ipc_send(
-    //     bd_srv_dir_tx,
-    //     &pinecone::to_vec(path).unwrap(),
-    //     [SendCap::moved(tx)],
-    //     true,
-    // )
-    // .unwrap();
-    // let (data, caps, badge) = rx.receive().unwrap();
-    // let len = u64::from_le_bytes(data.try_into().unwrap());
-    // if len == u64::MAX {
-    //     // Marker for file not found
-    //     return None;
-    // }
-    // let len = len as usize;
-
-    // let vp = VirtAddr::new(0x3000_0000_0000); // HACK
-    // unsafe {
-    //     syscall::mem_map(&caps[0], vp, MemoryProtectionFlags::READ).unwrap();
-    //     let contents = slice::from_raw_parts(vp.as_ptr::<u8>(), len).to_vec();
-    //     syscall::mem_unmap(&caps[0]).unwrap();
-    //     Some(contents)
-    // }
+    let vp = VirtAddr::new(0x3000_0000_0000); // HACK
+    unsafe {
+        syscall::mem_map(&cap, vp, MemoryProtectionFlags::READ).unwrap();
+        let contents = slice::from_raw_parts(vp.as_ptr::<u8>(), len).to_vec();
+        syscall::mem_unmap(&cap).unwrap();
+        Some(contents)
+    }
 }
+
 
 #[unsafe(no_mangle)]
 fn main() {
@@ -86,6 +73,17 @@ fn main() {
     let config_devices: HashMap<String, ConfigDevice> = serde_json::from_slice(&s).unwrap();
 
     let devices = unsafe { d7pci::list_devices() };
+
+    // For giving drivers service directories of their own
+    let routing = bootstrap::srv_dir()
+        .expect("No service directory")
+        .lookup(d7_daemon_service_api::ROUTING_LOOKUP)
+        .expect("call to lookup failed")
+        .expect("Routing sender not available");
+    let routing = d7_daemon_service_api::RoutingClient::connect(routing)
+        .expect("Connecting to routing failed");
+    // Drivers started per executable, for unique child names
+    let mut started: HashMap<String, usize> = HashMap::new();
 
     for device in &devices {
         let vendor_and_id = format!("{:x}:{:x}", device.vendor, device.id);
@@ -116,7 +114,24 @@ fn main() {
                     syscall::exec(&executable, &[&serde_json::to_string(device).unwrap()])
                         .expect("Failed to start");
 
-                // TODO bootstrap
+                // A service directory of its own, as a child of this one,
+                // e.g. "driver_pci/driver_rtl8139", or "driver_pci/driver_rtl8139_1" for a second one
+                let count = started.entry(driver.executable.clone()).or_insert(0);
+                let child_name = match *count {
+                    0 => driver.executable.clone(),
+                    n => format!("{}_{}", driver.executable, n),
+                };
+                *count += 1;
+                let srv_dir = routing
+                    .child(&child_name)
+                    .expect("call to child failed")
+                    .unwrap_or_else(|err| panic!("Child {} not created: {:?}", child_name, err));
+
+                let mut bootstrap_data = bootstrap::BootstrapSend::default();
+                bootstrap_data.srv_dir = Some(ipc::Transfer::Move(srv_dir));
+                bootstrap_data
+                    .send(&bootstrap)
+                    .expect("Failed to send bootstrap message to driver");
 
                 mem::forget(process); // TODO: hand this over to serviced instead?
             }

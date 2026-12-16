@@ -15,7 +15,9 @@ use x86_64::{PhysAddr, VirtAddr};
 
 use d7abi::{MintPermissions, SyscallErrorCode as ErrorCode};
 
-use crate::capability::{Capability, CapabilitySlot, Object, Permissions, ProcessPermissions};
+use crate::capability::{
+    Capability, CapabilitySlot, MemoryPermissions, Object, Permissions, ProcessPermissions,
+};
 use crate::ipc::{self, Mailbox};
 use crate::memory::phys::OutOfMemory;
 use crate::memory::{self, phys_to_virt, prelude::*};
@@ -284,7 +286,102 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::cap_duplicate => {
-                todo!();
+                let (cap_slot, generic_permissions, specific_permissions, _, _, _) = rsc.args;
+
+                let Ok(cap_slot) = CapabilitySlot::try_from(cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
+                };
+
+                let Some(cap) = process.capabilities.get(&cap_slot) else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
+                };
+
+                if !cap.permissions.contains(Permissions::DUPLICATE) {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_permission_error.into()));
+                }
+
+                let Some(generic_permissions) = generic_permissions
+                    .try_into()
+                    .ok()
+                    .and_then(Permissions::from_bits)
+                else {
+                    return SyscallResult::Continue(Err(
+                        ErrorCode::cap_permissions_unsupported.into()
+                    ));
+                };
+                let permissions = cap.permissions & generic_permissions;
+                let object = match cap.object {
+                    Object::Memory {
+                        ref pages,
+                        permissions,
+                    } => {
+                        let Some(specific_permissions) = specific_permissions
+                            .try_into()
+                            .ok()
+                            .and_then(MemoryPermissions::from_bits)
+                        else {
+                            return SyscallResult::Continue(Err(
+                                ErrorCode::cap_permissions_unsupported.into(),
+                            ));
+                        };
+                        Object::Memory {
+                            pages: pages.clone(),
+                            permissions: permissions & specific_permissions,
+                        }
+                    },
+                    Object::Irq { number } => {
+                        if specific_permissions != 0 {
+                            return SyscallResult::Continue(Err(
+                                ErrorCode::cap_permissions_unsupported.into(),
+                            ));
+                        }
+                        Object::Irq { number }
+                    },
+                    Object::Process { id, permissions } => {
+                        let Some(specific_permissions) = specific_permissions
+                            .try_into()
+                            .ok()
+                            .and_then(ProcessPermissions::from_bits)
+                        else {
+                            return SyscallResult::Continue(Err(
+                                ErrorCode::cap_permissions_unsupported.into(),
+                            ));
+                        };
+                        Object::Process {
+                            id,
+                            permissions: permissions & specific_permissions,
+                        }
+                    },
+                    Object::Receiver(ref mutex) => {
+                        if specific_permissions != 0 {
+                            return SyscallResult::Continue(Err(
+                                ErrorCode::cap_permissions_unsupported.into(),
+                            ));
+                        }
+                        Object::Receiver(mutex.clone())
+                    },
+                    Object::Sender { ref target, badge } => {
+                        if specific_permissions != 0 {
+                            return SyscallResult::Continue(Err(
+                                ErrorCode::cap_permissions_unsupported.into(),
+                            ));
+                        }
+                        Object::Sender {
+                            target: target.clone(),
+                            badge,
+                        }
+                    },
+                };
+
+                let cap_id_start = process.next_capability_id;
+                process
+                    .capabilities
+                    .insert(process.next_capability_id, Capability {
+                        permissions,
+                        object,
+                    });
+                process.next_capability_id = process.next_capability_id.strict_add(1);
+                SyscallResult::Continue(Ok((cap_id_start as u64, 0, 0)))
             },
             SC::cap_delete => {
                 let (cap_slot, _, _, _, _, _) = rsc.args;
@@ -447,7 +544,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                             cap.permissions
                         );
                         return SyscallResult::Continue(
-                            Err(ErrorCode::ipc_permission_error.into()),
+                            Err(ErrorCode::cap_permission_error.into()),
                         );
                     }
                     if !is_copy {

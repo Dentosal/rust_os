@@ -2,7 +2,6 @@
 
 use alloc::vec::Vec;
 
-use libd7::ipc;
 use libd7::net::d7net::*;
 use libd7::random;
 
@@ -49,7 +48,7 @@ impl Client {
             packet.push(0);
         }
 
-        ipc::publish("nic/send", &packet).expect("Delivery failed");
+        crate::send_frame(&packet);
         self.state = ClientState::Discover;
     }
 
@@ -75,7 +74,7 @@ impl Client {
             packet.push(0);
         }
 
-        ipc::publish("nic/send", &packet).expect("Delivery failed");
+        crate::send_frame(&packet);
         self.state = ClientState::Request;
     }
 

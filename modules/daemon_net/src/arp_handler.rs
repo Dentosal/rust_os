@@ -1,4 +1,4 @@
-use libd7::{ipc, net::d7net::*};
+use libd7::net::d7net::*;
 
 use crate::NET_STATE;
 
@@ -39,7 +39,7 @@ pub fn handle_arp_packet(frame: &ethernet::Frame, arp_packet: &arp::Packet) {
                             })
                             .to_bytes();
 
-                            ipc::publish("nic/send", &reply).unwrap();
+                            crate::send_frame(&reply);
                         }
                     }
                 }
@@ -64,7 +64,7 @@ pub fn handle_arp_packet(frame: &ethernet::Frame, arp_packet: &arp::Packet) {
                             })
                             .to_bytes();
 
-                            ipc::publish("nic/send", &reply).unwrap();
+                            crate::send_frame(&reply);
                             break;
                         }
                     }

@@ -13,6 +13,10 @@ pub trait Capability {
     /// Give up the typed wrapper, keeping ownership of the capability
     fn into_raw(self) -> RawCapability
     where Self: Sized;
+
+    /// Obtain a typed Capability. Note that this doesn't actually verify the type (yet).
+    fn from_raw(raw: RawCapability) -> Self
+    where Self: Sized;
 }
 
 #[derive(Debug)]
@@ -31,6 +35,10 @@ impl Capability for RawCapability {
 
     fn into_raw(self) -> RawCapability {
         self
+    }
+
+    fn from_raw(raw: RawCapability) -> Self {
+        raw
     }
 }
 impl RawCapability {

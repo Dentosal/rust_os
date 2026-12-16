@@ -13,6 +13,7 @@ extern crate alloc;
 #[macro_use]
 extern crate libd7;
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -22,14 +23,21 @@ use spin::RwLock;
 
 use serde::{Deserialize, Serialize};
 
+use d7_daemon_net_api::{NetworkServerBuilder, UplinkServerBuilder};
+use d7_daemon_service_api::{ROUTING_LOOKUP, RoutingClient};
 use libd7::{
-    ipc,
-    net::{
-        SocketId,
-        d7net::*,
-        tcp::socket_ipc_protocol::{Bind, BindError},
+    bootstrap,
+    d7abi::CapPermissions,
+    ipc::{
+        Sender,
+        protocols::NicSendClient,
     },
-    select, service,
+    net::{
+        NetworkError, SocketId,
+        d7net::*,
+        tcp::socket_ipc_protocol::TcpSocketServerBuilder,
+    },
+    select,
 };
 
 mod arp_handler;
@@ -94,6 +102,60 @@ impl NetState {
             .iter_mut()
             .find(|intf| intf.mac_addr == mac_addr)
     }
+}
+
+/// Registered NICs, by MAC address.
+/// Separate from `NET_STATE`, as frames are often sent while holding it:
+/// this lock must not be held while taking other locks.
+static NICS: spin::Mutex<Vec<(MacAddr, NicSendClient)>> = spin::Mutex::new(Vec::new());
+
+/// Send an ethernet frame through the NIC of its source MAC address.
+/// Failures are logged.
+pub fn send_frame(frame: &[u8]) {
+    if let Err(err) = try_send_frame(frame) {
+        log::warn!("Sending a frame failed: {:?}", err);
+    }
+}
+
+pub fn try_send_frame(frame: &[u8]) -> Result<(), NetworkError> {
+    let src_mac = ethernet::Frame::from_bytes(frame).header.src_mac;
+    let nics = NICS.lock();
+    let (_, nic) = nics
+        .iter()
+        .find(|(mac, _)| *mac == src_mac)
+        .ok_or(NetworkError::NoInterfaces)?;
+    // TODO: if the NIC is blocked sending to netd with a full mailbox, this blocks forever
+    nic.send(frame.to_vec()).map_err(|err| {
+        log::warn!("Calling NIC {:?} failed: {:?}", src_mac, err);
+        NetworkError::NoInterfaces
+    })
+}
+
+/// A NIC registered through the uplink
+fn register_nic(mac_addr: MacAddr, nic: Sender) {
+    let nic = match NicSendClient::connect(nic) {
+        Ok(nic) => nic,
+        Err(err) => {
+            log::warn!("Connecting to NIC {:?} failed: {:?}", mac_addr, err);
+            return;
+        },
+    };
+    {
+        let mut nics = NICS.lock();
+        if nics.iter().any(|(mac, _)| *mac == mac_addr) {
+            log::warn!("NIC {:?} registered again, ignoring", mac_addr);
+            return;
+        }
+        nics.push((mac_addr, nic));
+    }
+
+    println!("NIC registered {:?}", mac_addr);
+
+    let mut net_state = NET_STATE.write();
+    net_state.interfaces.push(Interface::new(mac_addr));
+    let intf = net_state.interfaces.last_mut().expect("Pushed above");
+    println!("intf {:?}", intf);
+    intf.dhcp_client.send_discover();
 }
 
 pub fn on_packet(packet: &[u8]) {
@@ -165,22 +227,8 @@ lazy_static::lazy_static! {
 fn main() -> ! {
     println!("Network daemon starting");
 
-    // Open a service, wait for NICs. While none available, reply with errors.
-
-    let mut mac_addr: Option<MacAddr> = None;
-    for nic in nics {
-        if let Ok(addr) = ipc::request(&format!("nic/{}/mac", nic), &()) {
-            mac_addr = Some(addr);
-            break;
-        };
-    }
-    let Some(mac_addr) = mac_addr else {
-        panic!("No MAC address received");
-    };
-
     {
         let mut net_state = NET_STATE.write();
-        net_state.interfaces.push(Interface::new(mac_addr));
 
         fn handle_udp_dhcp(
             ns: &mut NetState, e: ethernet::FrameHeader, h: ipv4::Header, p: udp::Packet,
@@ -209,70 +257,81 @@ fn main() -> ! {
         );
     }
 
-    // Subscribe to messages
-    let get_mac: ipc::Server<(), MacAddr> = ipc::Server::exact("netd/mac").unwrap();
-    let received = ipc::ReliableSubscription::<Vec<u8>>::exact("netd/received").unwrap();
-    let dns_resolve =
-        ipc::Server::<dns_resolver::Query, dns_resolver::Answer>::exact("netd/dns/resolve")
-            .unwrap();
-    // let new_socket_udp = ipc::ReliableSubscription::<()>::exact("netd/newsocket/udp").unwrap();
-    let new_socket_tcp =
-        ipc::Server::<Bind, Result<String, BindError>>::exact("netd/newsocket/tcp").unwrap();
+    // NICs register here, and deliver received packets
+    let uplink = UplinkServerBuilder {
+        register: Box::new(register_nic),
+        received: Box::new(|packet: Vec<u8>| on_packet(&packet)),
+    }
+    .start();
 
-    // Announce that we are running
-    libd7::service::register("netd", false);
+    // Clients
+    let network = NetworkServerBuilder {
+        current_mac: Box::new(|| {
+            let net_state = NET_STATE.read();
+            net_state.interfaces.first().map(|intf| intf.mac_addr)
+        }),
+        dns_resolve: Box::new(|name: &str, query_type, reply| {
+            let mut dns_resolver = DNS_RESOLVER.write();
+            dns_resolver.user_resolve(reply, (name.into(), query_type));
+        }),
+        new_socket_tcp: Box::new(|bind| {
+            let mut tcp_handler = TCP_HANDLER.write();
+            // TODO: ignoring bind ip parameter for now
+            tcp_handler.new_user_socket(bind.0.port())
+        }),
+    }
+    .start();
 
-    println!("netd running {:?}", mac_addr);
+    // All TCP sockets; the badge of the caller is the socket id
+    let tcp_sockets = TcpSocketServerBuilder {
+        request: Box::new(|request, reply| {
+            let socket_id = SocketId::from_u64(reply.badge());
+            let mut tcp_handler = TCP_HANDLER.write();
+            tcp_handler.user_request(socket_id, request, reply);
+        }),
+    }
+    .start();
+    // Only for minting socket senders, so no permissions
+    let minter = tcp_sockets
+        .receiver()
+        .duplicate(CapPermissions::empty())
+        .expect("Duplicating TcpSocket receiver failed");
+    tcp_handler::set_socket_minter(minter);
 
-    {
-        let mut net_state = NET_STATE.write();
-
-        for intf in &mut net_state.interfaces {
-            println!("intf {:?}", intf);
-            intf.dhcp_client.send_discover();
-        }
+    // Ports "netd/uplink" for NICs, and "netd/network" for clients.
+    // Public senders, as each user connects with them for a sender of its own.
+    let routing = bootstrap::srv_dir()
+        .expect("No service directory")
+        .lookup(ROUTING_LOOKUP)
+        .expect("call to lookup failed")
+        .expect("Routing sender not available");
+    let routing = RoutingClient::connect(routing).expect("Connecting to routing failed");
+    for (name, tx) in [
+        ("uplink", uplink.make_public_client()),
+        ("network", network.make_public_client()),
+    ] {
+        routing
+            .register_port(name, tx)
+            .expect("call to register_port failed")
+            .unwrap_or_else(|err| panic!("Registering port {} failed: {:?}", name, err));
     }
 
+    println!("netd running");
+
     loop {
-        let mut tcp_selectors = Vec::new();
-        let mut tcp_s_sockets = Vec::new();
-        {
-            let tcp_state = TCP_HANDLER.read();
-            for (sub_id, socked_id) in tcp_state.subscriptions() {
-                tcp_selectors.push(sub_id);
-                tcp_s_sockets.push(socked_id);
-            }
-        };
-
-        println!("--> select!");
-
         select! {
-            any(tcp_selectors) -> index => {
-                let socket_id = tcp_s_sockets[index];
-                let mut tcp_handler = TCP_HANDLER.write();
-                tcp_handler.user_socket_event(socket_id);
+            one(uplink.receiver()) => match uplink.receiver().receive() {
+                Ok((data, caps, badge)) => uplink.on_message(data, caps, badge),
+                Err(err) => log::warn!("Receiving from uplink failed: {:?}", err),
             },
-            one(get_mac) => get_mac.handle(|()| Ok(mac_addr)).unwrap(),
-            one(received) => {
-                let packet = received.ack_receive().unwrap();
-                on_packet(&packet);
+            one(network.receiver()) => match network.receiver().receive() {
+                Ok((data, caps, badge)) => network.on_message(data, caps, badge),
+                Err(err) => log::warn!("Receiving from clients failed: {:?}", err),
             },
-            one(dns_resolve) => {
-                let (rctx, query) = dns_resolve.receive().unwrap();
-                let mut dns_resolver = DNS_RESOLVER.write();
-                dns_resolver.user_resolve(rctx, query);
+            one(tcp_sockets.receiver()) => match tcp_sockets.receiver().receive() {
+                Ok((data, caps, badge)) => tcp_sockets.on_message(data, caps, badge),
+                Err(err) => log::warn!("Receiving from TCP sockets failed: {:?}", err),
             },
-            one(new_socket_tcp) => {
-                new_socket_tcp.handle(|bind| {
-                    let mut tcp_handler = TCP_HANDLER.write();
-                    // TODO: ignoring bind ip parameter for now
-                    Ok(tcp_handler.new_user_socket(bind.0.port()))
-                }).unwrap();
-            },
-            // one(new_socket_udp) => {
-            //     let packet = new_socket_udp.ack_receive().unwrap();
-            //     todo!("User UDP sockets are not supported yet");
-            // },
             error -> e => panic!("ERROR {:?}", e),
         };
     }

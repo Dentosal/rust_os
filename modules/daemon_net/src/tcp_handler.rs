@@ -1,11 +1,11 @@
-use alloc::string::String;
 use alloc::vec::Vec;
 use core::time::Duration;
 use hashbrown::HashMap;
 
 use libd7::{
-    ipc,
-    net::tcp::socket_ipc_protocol::{BindError, Error, Reply, Request},
+    d7abi::{MintPermissions, ipc::MAX_BYTES_PER_SEND},
+    ipc::{DeferredReply, Receiver, Sender},
+    net::tcp::socket_ipc_protocol::{BindError, Error, Reply, Request, TcpError},
     net::{NetworkError, SocketId, d7net::*},
     random, time,
 };
@@ -15,6 +15,35 @@ use crate::{NET_STATE, ports};
 use super::new_socket_id;
 
 const SOCKET_BACKLOG: usize = 4096;
+
+/// Most bytes returned by one `Recv`: the reply must fit in a single message
+const MAX_RECV: usize = MAX_BYTES_PER_SEND - 64;
+
+/// Receiver of the `TcpSocket` server, only for minting socket senders.
+/// Each socket is a client with its own badge: the socket id.
+/// A `Mutex`, as `Receiver` isn't `Sync`.
+static SOCKET_MINTER: spin::Mutex<Option<Receiver>> = spin::Mutex::new(None);
+
+/// Set the receiver of the `TcpSocket` server, before any sockets are made
+pub fn set_socket_minter(minter: Receiver) {
+    *SOCKET_MINTER.lock() = Some(minter);
+}
+
+/// A new socket id, and the user's sender to it
+fn new_socket_endpoint() -> (SocketId, Sender) {
+    let id = new_socket_id();
+    let tx = SOCKET_MINTER
+        .lock()
+        .as_ref()
+        .expect("TcpSocket server not set up")
+        // Not duplicable: copies would share the badge, i.e. the socket
+        .mint(id.as_u64(), MintPermissions::Transfer)
+        .expect("TODO: handle capability exhaustion");
+    (id, tx)
+}
+
+/// The reply to a user's socket request
+type UserReply = DeferredReply<Result<Reply, Error>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct TcpTime(pub time::Instant);
@@ -37,16 +66,20 @@ enum SuspendMode {
 }
 
 struct SocketData {
-    handler: SocketHandler,
     local_port: u16,
     send_error: Option<NetworkError>,
-    events_suspended:
-        HashMap<tcp::state::Cookie, (SuspendMode, ipc::ReplyCtx<Result<Reply, Error>>)>,
-    events_ready: Vec<(
-        SuspendMode,
-        ipc::ReplyCtx<Result<Reply, Error>>,
-        Result<(), tcp::state::Error>,
-    )>,
+    events_suspended: HashMap<tcp::state::Cookie, (SuspendMode, UserReply)>,
+    events_ready: Vec<(SuspendMode, UserReply, Result<(), tcp::state::Error>)>,
+}
+impl SocketData {
+    fn new(local_port: u16) -> Self {
+        Self {
+            local_port,
+            send_error: None,
+            events_suspended: HashMap::new(),
+            events_ready: Vec::new(),
+        }
+    }
 }
 
 impl SocketData {
@@ -112,7 +145,7 @@ impl SocketData {
             packet.push(0);
         }
 
-        ipc::publish("nic/send", &packet).expect("Delivery failed");
+        crate::send_frame(&packet);
         Ok(())
     }
 }
@@ -149,11 +182,6 @@ impl tcp::state::UserData for SocketData {
     }
 }
 
-pub struct SocketHandler {
-    /// Option is used here to allow swapping the server out temporarily
-    msg_subscription: ipc::Server<Request, Result<Reply, Error>>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Binding {
     local: SocketAddr,
@@ -169,12 +197,6 @@ impl Binding {
     }
 }
 
-fn random_topic_name() -> String {
-    let bytes: [u8; 16] = random::crypto_arr();
-    let v = u128::from_le_bytes(bytes);
-    format!("netd/tcp/socket/{}", v)
-}
-
 pub struct TcpHandler {
     bindings: HashMap<Binding, SocketId>,
     sockets: HashMap<SocketId, tcp::state::Socket<SocketData>>,
@@ -187,34 +209,19 @@ impl TcpHandler {
         }
     }
 
-    pub fn new_user_socket(&mut self, port: u16) -> Result<String, BindError> {
-        let id = new_socket_id();
-
-        let topic_name = random_topic_name();
-
+    pub fn new_user_socket(&mut self, port: u16) -> Result<Sender, BindError> {
         let local_port = if port != 0 {
             port
         } else {
             self.pick_free_port().ok_or(BindError::NoPortsAvailable)?
         };
 
-        self.sockets.insert(
-            id,
-            tcp::state::Socket::new(SocketData {
-                handler: SocketHandler {
-                    msg_subscription: ipc::Server::pipe(&topic_name)
-                        .expect("IPC server creation failed"),
-                },
-                local_port,
-                send_error: None,
-                events_suspended: HashMap::new(),
-                events_ready: Vec::new(),
-            }),
-        );
-
+        let (id, tx) = new_socket_endpoint();
+        self.sockets
+            .insert(id, tcp::state::Socket::new(SocketData::new(local_port)));
         self.bindings.insert(Binding::match_any(local_port), id);
 
-        Ok(topic_name)
+        Ok(tx)
     }
 
     /// Returns None if no ports are available
@@ -241,28 +248,18 @@ impl TcpHandler {
         None
     }
 
-    /// Returns a set of subscription ids usable by cap_select
-    pub fn subscriptions(&self) -> impl Iterator<Item = (SubscriptionId, SocketId)> + '_ {
-        self.sockets
-            .iter()
-            .filter_map(|(s_id, s)| Some((s.user_data().handler.msg_subscription.sub_id(), *s_id)))
-    }
-
-    /// User-socket has IPC event available, process it
-    pub fn user_socket_event(&mut self, socket_id: SocketId) {
-        let reply_ctx;
-        let request;
-
-        let socket = self
-            .handler_for(socket_id)
-            .expect("Socket has been removed incorrectly");
-
-        let SocketHandler { msg_subscription } = &mut socket.user_data_mut().handler;
-        (reply_ctx, request) = msg_subscription.receive().expect("TODO: handle disconnect");
+    /// A request from the user of a socket, i.e. a call to the `TcpSocket` service
+    pub fn user_request(&mut self, socket_id: SocketId, request: Request, reply: UserReply) {
+        if !self.sockets.contains_key(&socket_id) {
+            // E.g. used after `Remove`
+            log::warn!("Request to unknown socket {:?}", socket_id);
+            reply.reply(Err(Error::Tcp(TcpError::Closed)));
+            return;
+        }
 
         log::trace!("User request (socket={:?}): {:?}", socket_id, request);
 
-        let check_events = self.user_socket_event_inner(socket_id, request, reply_ctx);
+        let check_events = self.user_socket_event_inner(socket_id, request, reply);
 
         if check_events {
             self.process_events(socket_id);
@@ -271,8 +268,7 @@ impl TcpHandler {
 
     #[must_use = "Event processing"]
     fn user_socket_event_inner(
-        &mut self, socket_id: SocketId, request: Request,
-        reply_ctx: ipc::ReplyCtx<Result<Reply, Error>>,
+        &mut self, socket_id: SocketId, request: Request, reply_ctx: UserReply,
     ) -> bool {
         let mut accepted_new_socket = None;
 
@@ -288,9 +284,7 @@ impl TcpHandler {
                     Request::Remove => {},
                     _ => {
                         let err: NetworkError = socket.user_data_mut().send_error.take().unwrap();
-                        reply_ctx
-                            .reply(Err(err.into()))
-                            .expect("TODO: disconnected");
+                        reply_ctx.reply(Err(err.into()));
                         return true;
                     },
                 }
@@ -306,33 +300,21 @@ impl TcpHandler {
                         .expect("Socket has been removed incorrectly");
                     self.bindings.retain(|_, b| *b != socket_id);
                     let r = s.call_abort().map(|()| Reply::NoData).map_err(|e| e.into());
-                    let _ = reply_ctx.reply(r); // Ignore client errors after remove
+                    // TODO: drop the socket's return channel from the TcpSocket server
+                    reply_ctx.reply(r);
                     return false;
                 },
                 Request::Accept => {
-                    let topic_name = random_topic_name();
-                    match socket.call_accept(|parent| SocketData {
-                        handler: SocketHandler {
-                            msg_subscription: ipc::Server::pipe(&topic_name)
-                                .expect("IPC server creation failed"),
-                        },
-                        local_port: parent.user_data().local_port,
-                        send_error: None,
-                        events_suspended: HashMap::new(),
-                        events_ready: Vec::new(),
-                    }) {
+                    match socket.call_accept(|parent| SocketData::new(parent.user_data().local_port)) {
                         Ok((addr, socket)) => {
-                            let new_id = new_socket_id();
+                            let (new_id, tx) = new_socket_endpoint();
                             accepted_new_socket = Some((new_id, socket));
-                            Ok(Reply::Accept {
-                                addr,
-                                topic: topic_name,
-                            })
+                            Ok(Reply::Accept { addr, socket: tx })
                         },
                         Err(err) => Err(err),
                     }
                 },
-                Request::GetState => Ok(Reply::State(socket.state())),
+                Request::GetState => Ok(Reply::State(socket.state().into())),
                 Request::GetOption(_option_key) => todo!("GetOption"),
                 Request::SetOption(_option) => todo!("SetOption"),
                 Request::Connect { to } => socket.call_connect(to).map(|()| Reply::NoData),
@@ -342,6 +324,8 @@ impl TcpHandler {
                 Request::Abort => socket.call_abort().map(|()| Reply::NoData),
                 Request::Send(data) => socket.call_send(data).map(|()| Reply::NoData),
                 Request::Recv(n) => {
+                    // Requested by the user, so limited
+                    let n: usize = core::convert::TryFrom::try_from(n).unwrap_or(usize::MAX).min(MAX_RECV);
                     let mut buffer = vec![0; n];
                     match socket.call_recv(&mut buffer) {
                         Ok(r) => {
@@ -390,9 +374,7 @@ impl TcpHandler {
             },
             other => {
                 let response: Result<Reply, Error> = other.map_err(|e| e.into());
-                reply_ctx
-                    .reply(response)
-                    .expect("TODO: handle disconnection(?)");
+                reply_ctx.reply(response);
             },
         }
 
@@ -486,33 +468,27 @@ impl TcpHandler {
             log::trace!("Processing event {:?} {:?}", suspend_mode, result);
 
             if let Some(error) = send_error {
-                reply_ctx
-                    .reply(Err(error.clone().into()))
-                    .expect("TODO: disconnection");
+                reply_ctx.reply(Err(error.clone().into()));
                 continue;
             }
 
             match suspend_mode {
                 SuspendMode::Retry(request) => {
                     if result.is_err() {
-                        reply_ctx
-                            .reply(match result {
-                                Ok(()) => Ok(Reply::NoData),
-                                Err(err) => Err(err.into()),
-                            })
-                            .expect("TODO: disconnection");
+                        reply_ctx.reply(match result {
+                            Ok(()) => Ok(Reply::NoData),
+                            Err(err) => Err(err.into()),
+                        });
                     } else {
                         // There is never need to check_events after retry
                         let _ = self.user_socket_event_inner(socket_id, request, reply_ctx);
                     }
                 },
                 SuspendMode::Continue => {
-                    reply_ctx
-                        .reply(match result {
-                            Ok(()) => Ok(Reply::NoData),
-                            Err(err) => Err(err.into()),
-                        })
-                        .expect("TODO: disconnection");
+                    reply_ctx.reply(match result {
+                        Ok(()) => Ok(Reply::NoData),
+                        Err(err) => Err(err.into()),
+                    });
                 },
             }
         }

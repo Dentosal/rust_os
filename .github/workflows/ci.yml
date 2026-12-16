@@ -20,7 +20,7 @@ jobs:
       - name: Install APT packages
         run: |
           sudo apt-get update \
-          && sudo apt-get install -y nasm binutils ninja-build qemu-system-x86
+          && sudo apt-get install -y nasm binutils ninja-build qemu-system-x86 dosfstools mtools
 
       - name: Install latest nightly
         uses: dtolnay/rust-toolchain@nightly

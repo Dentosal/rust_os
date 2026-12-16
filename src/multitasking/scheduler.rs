@@ -256,6 +256,11 @@ impl Scheduler {
         waitfor.try_resolve_immediate(&self.queues, self.running.expect("No process running"))
     }
 
+    /// Relay irq to queues
+    pub fn on_irq(&mut self, irq: u8) {
+        self.queues.on_irq(irq);
+    }
+
     /// Relay events to queues
     pub fn on_explicit_event(&mut self, event_id: ExplicitEventId) {
         self.queues.on_explicit_event(event_id);

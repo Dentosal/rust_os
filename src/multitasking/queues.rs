@@ -40,6 +40,8 @@ pub struct Queues {
     wait_sleeping: VecDeque<(BSPInstant, WaitId)>,
     /// Waiting for a process to complete.
     wait_process: HashMap<ProcessId, HashSet<WaitId>>,
+    /// Waiting for a an IRQ to occur.
+    wait_irq: HashMap<u8, HashSet<WaitId>>,
     /// Waiting for an explict event
     wait_event: HashMap<ExplicitEventId, HashSet<WaitId>>,
 }
@@ -51,6 +53,7 @@ impl Queues {
             next_waitid: WaitId(0),
             wait_sleeping: VecDeque::new(),
             wait_process: HashMap::new(),
+            wait_irq: HashMap::new(),
             wait_event: HashMap::new(),
         }
     }
@@ -87,6 +90,12 @@ impl Queues {
             WaitFor::Process(wait_for_pid) => {
                 self.wait_process
                     .entry(wait_for_pid)
+                    .or_default()
+                    .insert(wait_id);
+            },
+            WaitFor::Irq(wait_for_irq) => {
+                self.wait_irq
+                    .entry(wait_for_irq)
                     .or_default()
                     .insert(wait_id);
             },
@@ -160,6 +169,16 @@ impl Queues {
         }
 
         if let Some(wait_ids) = self.wait_process.remove(&completed) {
+            for wait_id in wait_ids {
+                self.trigger_wait(wait_id);
+            }
+        }
+    }
+
+    /// When a listenable IRQ occurs
+    pub fn on_irq(&mut self, irq: u8) {
+        log::trace!("on_irq {:?}", irq);
+        if let Some(wait_ids) = self.wait_irq.remove(&irq) {
             for wait_id in wait_ids {
                 self.trigger_wait(wait_id);
             }

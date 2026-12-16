@@ -720,9 +720,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                         Object::Sender { target, badge } => {
                             todo!("Wait for space in the buffer");
                         },
-                        Object::Irq { number } => {
-                            todo!("Wait for IRQ");
-                        },
+                        Object::Irq { number } => WaitFor::Irq(*number),
                         other => {
                             return SyscallResult::Continue(Err(
                                 ErrorCode::cap_type_unsupported.into()

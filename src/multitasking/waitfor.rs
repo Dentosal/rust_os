@@ -16,6 +16,8 @@ pub enum WaitFor {
     Time(BSPInstant),
     /// Process completed
     Process(ProcessId),
+    /// IRQ occurred
+    Irq(u8),
     /// An explicitly-triggered event
     Event(ExplicitEventId),
     /// First of multiple wait conditions.

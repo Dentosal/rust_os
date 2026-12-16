@@ -26,6 +26,13 @@
 //! Borrowed data is cloned instead, e.g. with [`pack_slice`] or by the service
 //! client for `&T` arguments.
 //!
+//! # Failed packing gives the value back
+//!
+//! Packing can fail when a sink is full. As the value was consumed, a failed
+//! [`RpcTransferFormat::pack`] returns the whole value in [`error::PackError`],
+//! rebuilt from the parts already packed (see [`restore`]), and leaves the sinks
+//! as they were. So no auxiliary item (capability) is ever lost to a failure.
+//!
 //! A future option is to push `SendCap<'a>` (move or copy) instead of
 //! `RawCapability`, letting the packed type decide per capability, at the cost
 //! of splitting this trait into separate pack and unpack halves.
@@ -41,6 +48,7 @@ mod impls;
 pub use impls::{pack_slice, pack_str};
 pub mod error;
 pub mod io;
+pub mod restore;
 
 use error::{PackError, UnpackError};
 use io::*;
@@ -63,9 +71,14 @@ where Self: Sized
 {
     /// Prepare the content for transfer, consuming it.
     /// See the crate docs on why packing takes `self`.
+    ///
+    /// On failure, the whole value is given back in the error, and the sinks
+    /// are left as they were before the call. See [`restore`] on how composite
+    /// values do this. Callers can then retry with other sinks, or recover any
+    /// auxiliary items, as nothing is dropped.
     fn pack<D: PushData, X: PushAuxiliary<A>>(
         self, data: &mut D, auxiliary: &mut X,
-    ) -> Result<(), PackError<A>>;
+    ) -> Result<(), PackError<Self>>;
 
     /// Unpack from transfer
     ///
@@ -87,9 +100,10 @@ macro_rules! impl_auxiliary {
         impl $crate::RpcTransferFormat<$t> for $t {
             fn pack<D: $crate::io::PushData, X: $crate::io::PushAuxiliary<$t>>(
                 self, _data: &mut D, auxiliary: &mut X,
-            ) -> ::core::result::Result<(), $crate::error::PackError<$t>> {
-                auxiliary.push(self)?;
-                Ok(())
+            ) -> ::core::result::Result<(), $crate::error::PackError<Self>> {
+                auxiliary.push(self).map_err(|$crate::io::AuxiliaryFull(item)| {
+                    $crate::error::PackError::new($crate::error::PackErrorKind::AuxiliaryFull, item)
+                })
             }
 
             fn unpack<D: $crate::io::PullData, X: $crate::io::PullAuxiliary<$t>>(

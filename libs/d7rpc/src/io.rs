@@ -5,14 +5,29 @@
 //! * Auxiliary items: `Vec<A>`, any `Iterator<Item = A>` (reading)
 //! * [`Bounded`] wraps a sink to enforce a size limit (libd7 has presets for the IPC message limits)
 //! * [`NoAuxiliary`] for data-only messages
+//!
+//! Sinks can take back what was pushed into them (`truncate`, `split_off`),
+//! which is used to undo a failed pack, see [`crate::restore`].
 
 use alloc::vec::Vec;
 
 #[derive(Debug)]
 pub struct DataFull;
 
+/// Sink for data
 pub trait PushData {
+    /// Append all of `data`, or nothing on error
     fn extend(&mut self, data: &[u8]) -> Result<(), DataFull>;
+
+    /// Bytes written so far
+    fn as_slice(&self) -> &[u8];
+
+    /// Remove bytes written after the first `len`
+    fn truncate(&mut self, len: usize);
+
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
 }
 
 /// Gives back the auxiliary item that didn't fit, so that it's not dropped
@@ -23,6 +38,12 @@ pub struct AuxiliaryFull<A>(pub A);
 pub trait PushAuxiliary<A> {
     /// On error the item is returned in [`AuxiliaryFull`]
     fn push(&mut self, item: A) -> Result<(), AuxiliaryFull<A>>;
+
+    /// Items pushed so far
+    fn len(&self) -> usize;
+
+    /// Take back the items pushed after the first `at`, in push order
+    fn split_off(&mut self, at: usize) -> Vec<A>;
 }
 
 #[derive(Debug)]
@@ -54,6 +75,14 @@ impl PushData for Vec<u8> {
         self.extend_from_slice(data);
         Ok(())
     }
+
+    fn as_slice(&self) -> &[u8] {
+        self
+    }
+
+    fn truncate(&mut self, len: usize) {
+        Vec::truncate(self, len)
+    }
 }
 
 /// Unbounded; wrap in [`Bounded`] to enforce a limit
@@ -61,6 +90,14 @@ impl<A> PushAuxiliary<A> for Vec<A> {
     fn push(&mut self, item: A) -> Result<(), AuxiliaryFull<A>> {
         Vec::push(self, item);
         Ok(())
+    }
+
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+
+    fn split_off(&mut self, at: usize) -> Vec<A> {
+        Vec::split_off(self, at)
     }
 }
 
@@ -118,6 +155,14 @@ impl PushData for SliceWriter<'_> {
         self.len = end;
         Ok(())
     }
+
+    fn as_slice(&self) -> &[u8] {
+        self.written()
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.len = self.len.min(len);
+    }
 }
 
 // ---- Bounded: limit wrapper ----
@@ -150,28 +195,54 @@ impl<T> Bounded<T> {
         self.count
     }
 
-    /// Reserve `amount` more units, failing if over the limit
-    fn reserve(&mut self, amount: usize) -> Option<()> {
-        let new_count = self.count.checked_add(amount)?;
-        if new_count > self.limit {
-            return None;
-        }
-        self.count = new_count;
-        Some(())
+    /// Whether `amount` more units fit
+    fn fits(&self, amount: usize) -> bool {
+        self.count.checked_add(amount).is_some_and(|c| c <= self.limit)
+    }
+
+    /// Account for `removed` units taken back from `inner`
+    fn release(&mut self, removed: usize) {
+        self.count = self.count.saturating_sub(removed);
     }
 }
 impl<T: PushData> PushData for Bounded<T> {
     fn extend(&mut self, data: &[u8]) -> Result<(), DataFull> {
-        self.reserve(data.len()).ok_or(DataFull)?;
-        self.inner.extend(data)
+        if !self.fits(data.len()) {
+            return Err(DataFull);
+        }
+        self.inner.extend(data)?;
+        self.count += data.len();
+        Ok(())
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        self.inner.as_slice()
+    }
+
+    fn truncate(&mut self, len: usize) {
+        let before = self.inner.len();
+        self.inner.truncate(len);
+        self.release(before.saturating_sub(self.inner.len()));
     }
 }
 impl<A, T: PushAuxiliary<A>> PushAuxiliary<A> for Bounded<T> {
     fn push(&mut self, item: A) -> Result<(), AuxiliaryFull<A>> {
-        if self.reserve(1).is_none() {
+        if !self.fits(1) {
             return Err(AuxiliaryFull(item));
         }
-        self.inner.push(item)
+        self.inner.push(item)?;
+        self.count += 1;
+        Ok(())
+    }
+
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn split_off(&mut self, at: usize) -> Vec<A> {
+        let items = self.inner.split_off(at);
+        self.release(items.len());
+        items
     }
 }
 
@@ -183,6 +254,14 @@ pub struct NoAuxiliary;
 impl<A> PushAuxiliary<A> for NoAuxiliary {
     fn push(&mut self, item: A) -> Result<(), AuxiliaryFull<A>> {
         Err(AuxiliaryFull(item))
+    }
+
+    fn len(&self) -> usize {
+        0
+    }
+
+    fn split_off(&mut self, _at: usize) -> Vec<A> {
+        Vec::new()
     }
 }
 impl<A> PullAuxiliary<A> for NoAuxiliary {

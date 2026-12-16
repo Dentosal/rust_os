@@ -89,24 +89,25 @@ fn wire_arg(ty: &syn::Type) -> syn::Result<WireArg<'_>> {
 struct FieldsCode {
     /// Destructuring pattern that binds each field to `__field_{i}`, to follow the type path
     pattern: proc_macro2::TokenStream,
-    /// Packs the bound fields in declaration order
+    /// Packs the bound fields in declaration order, restoring the value on failure
     pack: proc_macro2::TokenStream,
     /// Constructor body, unpacking the fields in declaration order, to follow the type path
     unpack: proc_macro2::TokenStream,
 }
 
-fn fields_code(fields: &syn::Fields) -> FieldsCode {
+/// `path` constructs the value (`Self` or `Self::Variant`).
+/// `index` is the enum variant index, packed before the fields.
+fn fields_code(
+    fields: &syn::Fields, path: proc_macro2::TokenStream, index: Option<u32>,
+) -> FieldsCode {
     let bindings: Vec<syn::Ident> = (0..fields.len())
         .map(|i| quote::format_ident!("__field_{}", i))
         .collect();
-    let types = fields.iter().map(|f| &f.ty);
-
-    let pack = quote::quote! {
-        #(::d7rpc::RpcTransferFormat::<__A>::pack(#bindings, data, auxiliary)?;)*
-    };
+    let types: Vec<&syn::Type> = fields.iter().map(|f| &f.ty).collect();
 
     // Struct expressions evaluate fields in the written order, so this matches `pack`
     let unpack_fields: Vec<proc_macro2::TokenStream> = types
+        .iter()
         .map(|ty| {
             quote::quote! {
                 <#ty as ::d7rpc::RpcTransferFormat<__A>>::unpack(data, auxiliary, config)?
@@ -114,26 +115,65 @@ fn fields_code(fields: &syn::Fields) -> FieldsCode {
         })
         .collect();
 
-    match fields {
+    // The pattern doubles as the constructor from the bindings
+    let (pattern, unpack) = match fields {
         syn::Fields::Named(named) => {
-            let names: Vec<&syn::Ident> =
-                named.named.iter().filter_map(|f| f.ident.as_ref()).collect();
-            FieldsCode {
-                pattern: quote::quote! { { #(#names: #bindings),* } },
-                pack,
-                unpack: quote::quote! { { #(#names: #unpack_fields),* } },
+            let names: Vec<&syn::Ident> = named
+                .named
+                .iter()
+                .filter_map(|f| f.ident.as_ref())
+                .collect();
+            (
+                quote::quote! { { #(#names: #bindings),* } },
+                quote::quote! { { #(#names: #unpack_fields),* } },
+            )
+        },
+        syn::Fields::Unnamed(_) => (
+            quote::quote! { ( #(#bindings),* ) },
+            quote::quote! { ( #(#unpack_fields),* ) },
+        ),
+        syn::Fields::Unit => (quote::quote! {}, quote::quote! {}),
+    };
+
+    // On failure at a field, the fields before it are restored from the sinks
+    // (see `d7rpc::restore`), the failed field is given back in the error,
+    // and the fields after it are still in their bindings.
+    let skip_index = index.map(|_| {
+        quote::quote! {
+            let _ = <u32 as ::d7rpc::RpcTransferFormat<__A>>::unpack(d, x, c)?;
+        }
+    });
+    let pack_index = index.map(|index| {
+        quote::quote! {
+            if let Err(__err) = ::d7rpc::RpcTransferFormat::<__A>::pack(#index, data, auxiliary) {
+                return Err(__err.map(|_| #path #pattern));
             }
-        },
-        syn::Fields::Unnamed(_) => FieldsCode {
-            pattern: quote::quote! { ( #(#bindings),* ) },
-            pack,
-            unpack: quote::quote! { ( #(#unpack_fields),* ) },
-        },
-        syn::Fields::Unit => FieldsCode {
-            pattern: quote::quote! {},
-            pack,
-            unpack: quote::quote! {},
-        },
+        }
+    });
+    let pack_fields = (0..bindings.len()).map(|k| {
+        let binding = &bindings[k];
+        let prev = &bindings[..k];
+        let prev_types = &types[..k];
+        quote::quote! {
+            if let Err(__err) = ::d7rpc::RpcTransferFormat::<__A>::pack(#binding, data, auxiliary) {
+                let (#(#prev,)*) = ::d7rpc::restore::restore(__start, data, auxiliary, |d, x, c| {
+                    #skip_index
+                    Ok((#(<#prev_types as ::d7rpc::RpcTransferFormat<__A>>::unpack(d, x, c)?,)*))
+                });
+                return Err(__err.map(|#binding| #path #pattern));
+            }
+        }
+    });
+    let pack = quote::quote! {
+        let __start = ::d7rpc::restore::Mark::new(data, auxiliary);
+        #pack_index
+        #(#pack_fields)*
+    };
+
+    FieldsCode {
+        pattern,
+        pack,
+        unpack,
     }
 }
 
@@ -164,6 +204,8 @@ fn mentions_ident(tokens: proc_macro2::TokenStream, ident: &syn::Ident) -> bool 
 /// proving their bounds overflows (E0275).
 ///
 /// Packing moves the fields out, so this can't be derived for types implementing `Drop`.
+/// On failure the value is rebuilt, unpacking the fields already packed back
+/// from the sinks (see `d7rpc::restore`).
 #[proc_macro_derive(RpcTransferFormat)]
 pub fn derive_rpc_transfer_format(item: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(item as syn::DeriveInput);
@@ -171,7 +213,11 @@ pub fn derive_rpc_transfer_format(item: proc_macro::TokenStream) -> proc_macro::
     // Generated method bodies, per shape of the type
     let (pack_body, unpack_body) = match &input.data {
         syn::Data::Struct(data) => {
-            let FieldsCode { pattern, pack, unpack } = fields_code(&data.fields);
+            let FieldsCode {
+                pattern,
+                pack,
+                unpack,
+            } = fields_code(&data.fields, quote::quote! { Self }, None);
             (
                 quote::quote! {
                     // Moving fields out: not possible for types implementing `Drop`
@@ -192,10 +238,13 @@ pub fn derive_rpc_transfer_format(item: proc_macro::TokenStream) -> proc_macro::
                         .into();
                 };
                 let name = &variant.ident;
-                let FieldsCode { pattern, pack, unpack } = fields_code(&variant.fields);
+                let FieldsCode {
+                    pattern,
+                    pack,
+                    unpack,
+                } = fields_code(&variant.fields, quote::quote! { Self::#name }, Some(index));
                 pack_arms.push(quote::quote! {
                     Self::#name #pattern => {
-                        ::d7rpc::RpcTransferFormat::<__A>::pack(#index, data, auxiliary)?;
                         #pack
                     },
                 });
@@ -204,29 +253,26 @@ pub fn derive_rpc_transfer_format(item: proc_macro::TokenStream) -> proc_macro::
                 });
             }
             if data.variants.is_empty() {
+                (quote::quote! { match self {} }, quote::quote! {
+                    let _index = <u32 as ::d7rpc::RpcTransferFormat<__A>>::unpack(data, auxiliary, config)?;
+                    Err(::d7rpc::error::UnpackError::InvalidVariant)
+                })
+            } else {
                 (
-                    quote::quote! { match self {} },
                     quote::quote! {
-                        let _index = <u32 as ::d7rpc::RpcTransferFormat<__A>>::unpack(data, auxiliary, config)?;
-                        Err(::d7rpc::error::UnpackError::InvalidVariant)
+                        match self {
+                            #(#pack_arms)*
+                        }
+                        Ok(())
+                    },
+                    quote::quote! {
+                        let index = <u32 as ::d7rpc::RpcTransferFormat<__A>>::unpack(data, auxiliary, config)?;
+                        Ok(match index {
+                            #(#unpack_arms)*
+                            _ => return Err(::d7rpc::error::UnpackError::InvalidVariant),
+                        })
                     },
                 )
-            } else {
-            (
-                quote::quote! {
-                    match self {
-                        #(#pack_arms)*
-                    }
-                    Ok(())
-                },
-                quote::quote! {
-                    let index = <u32 as ::d7rpc::RpcTransferFormat<__A>>::unpack(data, auxiliary, config)?;
-                    Ok(match index {
-                        #(#unpack_arms)*
-                        _ => return Err(::d7rpc::error::UnpackError::InvalidVariant),
-                    })
-                },
-            )
             }
         },
         syn::Data::Union(data) => {
@@ -278,7 +324,7 @@ pub fn derive_rpc_transfer_format(item: proc_macro::TokenStream) -> proc_macro::
             #[allow(unused_variables)]
             fn pack<D: ::d7rpc::io::PushData, X: ::d7rpc::io::PushAuxiliary<__A>>(
                 self, data: &mut D, auxiliary: &mut X,
-            ) -> ::core::result::Result<(), ::d7rpc::error::PackError<__A>> {
+            ) -> ::core::result::Result<(), ::d7rpc::error::PackError<Self>> {
                 #pack_body
             }
 
@@ -319,7 +365,11 @@ pub fn service(
     let mut server_items: Vec<proc_macro2::TokenStream> = Vec::new();
     let mut client_items: Vec<proc_macro2::TokenStream> = Vec::new();
 
-    if !input_trait.items.iter().any(|item| matches!(item, syn::TraitItem::Fn(_))) {
+    if !input_trait
+        .items
+        .iter()
+        .any(|item| matches!(item, syn::TraitItem::Fn(_)))
+    {
         return syn::Error::new(
             proc_macro2::Span::call_site(),
             "Services must define at least one endpoint",
@@ -360,7 +410,11 @@ pub fn service(
                     pub #ident: ::alloc::boxed::Box<dyn Fn(#(#input_types),*) #output + 'a>,
                 });
 
-                let wire_args = match input_types.iter().map(|t| wire_arg(t)).collect::<syn::Result<Vec<_>>>() {
+                let wire_args = match input_types
+                    .iter()
+                    .map(|t| wire_arg(t))
+                    .collect::<syn::Result<Vec<_>>>()
+                {
                     Ok(args) => args,
                     Err(err) => return err.to_compile_error().into(),
                 };
@@ -381,7 +435,10 @@ pub fn service(
                 });
                 let pass_args = quote::quote! { #(#pass_args),* };
 
-                let i: u16 = method_index_arms.len().try_into().expect("Too many methods");
+                let i: u16 = method_index_arms
+                    .len()
+                    .try_into()
+                    .expect("Too many methods");
                 if i == u16::MAX {
                     panic!("Too many methods");
                 }
@@ -411,35 +468,57 @@ pub fn service(
                     Ok(names) => names,
                     Err(err) => return err.to_compile_error().into(),
                 };
-                let to_wire = input_names.iter().zip(&wire_args).map(|(name, a)| match a.borrowed {
-                    Some(_) => quote::quote! { ::alloc::borrow::ToOwned::to_owned(#name) },
-                    None => quote::quote! { #name },
-                });
-                let (output_type, get_output) = match output {
-                    syn::ReturnType::Default => (quote::quote!{ () }, quote::quote!{ Ok(()) }),
-                    syn::ReturnType::Type(_arrow, t) => {
-                        (quote::quote!{ #t }, quote::quote!{
-                            // self.rx.receive()
-                            todo!()
-                        })
-                    },
+                let to_wire =
+                    input_names
+                        .iter()
+                        .zip(&wire_args)
+                        .map(|(name, a)| match a.borrowed {
+                            Some(_) => quote::quote! { ::alloc::borrow::ToOwned::to_owned(#name) },
+                            None => quote::quote! { #name },
+                        });
+                let (output_type, prepare_get_output, get_output) = match output {
+                    syn::ReturnType::Default => (
+                        quote::quote! { () },
+                        quote::quote! {},
+                        quote::quote! { Ok(()) },
+                    ),
+                    syn::ReturnType::Type(_arrow, t) => (
+                        quote::quote! { #t },
+                        quote::quote! {
+                            let output_rx = self._prepare_rx()
+                                .map_err(|err| todo!("return original"))?;
+                        },
+                        quote::quote! {
+                            let (data, caps, _badge) = output_rx.receive()?;
+                            todo!();
+                            <#args_type as ::d7rpc::RpcTransferFormat<RawCapability>>::unpack(args, data, caps)
+                                .expect("TODO: Unable to unpack args")
+                        },
+                    ),
                 };
                 client_items.push(quote::quote! {
-                    pub fn #ident(&self, #inputs) -> Result<#output_type, ::libd7::ipc::SendError> {
+                    pub fn #ident(&self, #inputs) -> Result<#output_type, (::libd7::syscall::SyscallErrorCode, #args_type,)> {
+                        use ::libd7::capability::{Capability, RawCapability};
+
+                        #prepare_get_output
+
                         // Method index, then args
                         let mut data: ::alloc::vec::Vec<u8> = ::alloc::vec::Vec::new();
                         data.extend_from_slice(&#i.to_le_bytes());
-                        let mut caps: ::alloc::vec::Vec<::libd7::capability::RawCapability> =
+                        let mut caps: ::alloc::vec::Vec<RawCapability> =
                             ::alloc::vec::Vec::new();
                         let args: #args_type = (#(#to_wire,)*);
-                        <#args_type as ::d7rpc::RpcTransferFormat<::libd7::capability::RawCapability>>::pack(args, &mut data, &mut caps)
+                        <#args_type as ::d7rpc::RpcTransferFormat<RawCapability>>::pack(args, &mut data, &mut caps)
                             .expect("TODO: Unable to pack args");
 
                         self.tx.send(
                             &data,
                             caps.into_iter().map(::libd7::ipc::SendCap::Move),
                             true,
-                        )?;
+                        ).map_err(|err| {
+                            todo!("Send error reconstruct");
+                        });
+
                         // TODO: restore capabilities from SendError if needed
                         // TODO: read return value if needed
                         #get_output
@@ -527,6 +606,10 @@ pub fn service(
                 Ok(Self { tx, return_rx })
             }
 
+            fn _prepare_rx(&self) -> Result<&::libd7::ipc::Receiver, !> {
+                Ok(&self.return_rx)
+            }
+
             #(#client_items)*
         }
 
@@ -543,6 +626,18 @@ pub fn service(
             #[doc = "Upgrade to non-lazy client"]
             pub fn updgrade(self) -> ::libd7::syscall::SyscallResult<#client_ident> {
                 #client_ident::connect(self.tx)
+            }
+
+            fn _prepare_rx(&self) -> ::libd7::syscall::SyscallResult<&::libd7::ipc::Receiver> {
+                use ::libd7::capability::Capability;
+
+                let return_rx = ::libd7::ipc::Receiver::new();
+                tx.send(
+                    &u16::MAX.to_be_bytes(),
+                    [::libd7::ipc::SendCap::Move(return_rx.mint(0)?.into_raw())].into_iter(),
+                    true
+                ).map_err(|s| s.code)?;
+                return_rx
             }
 
             #(#client_items)*

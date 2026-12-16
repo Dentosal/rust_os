@@ -8,7 +8,7 @@ use std::fmt::Debug;
 
 use d7rpc::{
     RpcTransferFormat, UnpackConfig,
-    error::{PackError, UnpackError},
+    error::{PackErrorKind, UnpackError},
     io::{Bounded, SliceWriter},
 };
 use proptest::prelude::*;
@@ -274,34 +274,42 @@ proptest! {
         prop_assume!(!expected.is_empty());
         let mut buffer = vec![0u8; expected.len() - 1];
         let mut writer = SliceWriter::new(&mut buffer);
-        prop_assert!(matches!(n.pack(&mut writer, &mut Vec::<Token>::new()), Err(PackError::DataFull)));
+        let err = n.clone().pack(&mut writer, &mut Vec::<Token>::new()).unwrap_err();
+        prop_assert_eq!(err.kind, PackErrorKind::DataFull);
+        prop_assert_eq!(err.value, n);
+        prop_assert!(writer.is_empty(), "nothing left written");
     }
 
     #[test]
     fn bounded_data(n in named(), limit in 0usize..256) {
         let (expected, _caps) = pack(n.clone());
         let mut sink = Bounded::new(Vec::new(), limit);
-        let result = n.pack(&mut sink, &mut Vec::<Token>::new());
+        let result = n.clone().pack(&mut sink, &mut Vec::<Token>::new());
         if expected.len() <= limit {
             prop_assert!(result.is_ok());
             prop_assert_eq!(sink.into_inner(), expected);
         } else {
-            prop_assert!(matches!(result, Err(PackError::DataFull)));
+            let err = result.unwrap_err();
+            prop_assert_eq!(err.kind, PackErrorKind::DataFull);
+            prop_assert_eq!(err.value, n);
+            prop_assert_eq!(sink.count(), 0);
+            prop_assert!(sink.inner().is_empty());
         }
     }
 
-    /// The item that doesn't fit is given back, not dropped
+    /// The whole Vec is given back, in order, with nothing left in the sinks
     #[test]
     fn bounded_auxiliary_return_overflow(ids in prop::collection::vec(any::<u32>(), 1..16), limit in 0usize..16) {
         prop_assume!(limit < ids.len());
         let tokens: Vec<Token> = ids.iter().copied().map(Token).collect();
+        let mut data = Vec::new();
         let mut sink = Bounded::new(Vec::new(), limit);
-        let result = tokens.clone().pack(&mut Vec::new(), &mut sink);
-        match result {
-            Err(PackError::AuxiliaryFull(returned)) => prop_assert_eq!(&returned, &tokens[limit]),
-            other => prop_assert!(false, "expected AuxiliaryFull, got {:?}", other),
-        }
-        prop_assert_eq!(&sink.into_inner()[..], &tokens[..limit]);
+        let err = tokens.clone().pack(&mut data, &mut sink).unwrap_err();
+        prop_assert_eq!(err.kind, PackErrorKind::AuxiliaryFull);
+        prop_assert_eq!(err.value, tokens);
+        prop_assert!(data.is_empty());
+        prop_assert_eq!(sink.count(), 0);
+        prop_assert!(sink.inner().is_empty());
     }
 }
 
@@ -340,5 +348,120 @@ proptest! {
     fn recursive_types(t in tree(), l in list()) {
         roundtrip(t);
         roundtrip(l);
+    }
+}
+
+// ---- Failed packing restores the value ----
+
+/// A value of any of the test types
+#[derive(Debug, Clone, PartialEq, RpcTransferFormat)]
+enum Any {
+    Enum(Enum<u64>),
+    WithAux(WithAux),
+    Tree(Tree),
+    List(List),
+    Many(Vec<WithAux>),
+    Mixed((String, Token, Vec<(Token, u8)>)),
+}
+
+fn with_aux() -> impl Strategy<Value = WithAux> {
+    (any::<u32>(), any::<u32>(), prop::collection::vec(any::<u32>(), 0..4)).prop_map(|(id, first, rest)| WithAux {
+        id,
+        first: Token(first),
+        rest: rest.into_iter().map(Token).collect(),
+    })
+}
+
+fn any_value() -> impl Strategy<Value = Any> {
+    prop_oneof![
+        enum_value().prop_map(Any::Enum),
+        with_aux().prop_map(Any::WithAux),
+        tree().prop_map(Any::Tree),
+        list().prop_map(Any::List),
+        prop::collection::vec(with_aux(), 0..4).prop_map(Any::Many),
+        (any::<String>(), any::<u32>(), prop::collection::vec((any::<u32>(), any::<u8>()), 0..4)).prop_map(
+            |(s, t, v)| Any::Mixed((s, Token(t), v.into_iter().map(|(t, b)| (Token(t), b)).collect()))
+        ),
+    ]
+}
+
+/// Packs `value` into limited sinks that already contain something.
+/// Either it fits and roundtrips, or the value and the sinks are exactly as before.
+fn check_limited<T: RpcTransferFormat<Token> + Clone + PartialEq + Debug>(
+    value: T, prefix: &[u8], prefix_aux: &[u32], data_limit: usize, aux_limit: usize,
+) -> Result<(), TestCaseError> {
+    let (full_data, full_aux) = pack(value.clone());
+
+    let prefix_aux: Vec<Token> = prefix_aux.iter().copied().map(Token).collect();
+    let mut data = Bounded::new(prefix.to_vec(), data_limit);
+    let mut aux = Bounded::new(prefix_aux.clone(), aux_limit);
+
+    match value.clone().pack(&mut data, &mut aux) {
+        Ok(()) => {
+            prop_assert!(full_data.len() <= data_limit && full_aux.len() <= aux_limit);
+            prop_assert_eq!(&data.inner()[..prefix.len()], prefix);
+            prop_assert_eq!(&aux.inner()[..prefix_aux.len()], &prefix_aux[..]);
+            let unpacked: T = unpack(
+                &data.inner()[prefix.len()..],
+                aux.into_inner().split_off(prefix_aux.len()),
+                &UnpackConfig::default(),
+            ).unwrap();
+            prop_assert_eq!(unpacked, value);
+        },
+        Err(err) => {
+            prop_assert!(full_data.len() > data_limit || full_aux.len() > aux_limit);
+            prop_assert_eq!(err.value, value);
+            prop_assert_eq!(data.count(), 0);
+            prop_assert_eq!(aux.count(), 0);
+            prop_assert_eq!(&data.into_inner()[..], prefix);
+            prop_assert_eq!(aux.into_inner(), prefix_aux);
+        },
+    }
+    Ok(())
+}
+
+proptest! {
+    #[test]
+    fn failed_pack_restores(
+        value in any_value(),
+        prefix: Vec<u8>,
+        prefix_aux: Vec<u32>,
+        data_limit in 0usize..512,
+        aux_limit in 0usize..24,
+    ) {
+        check_limited(value, &prefix, &prefix_aux, data_limit, aux_limit)?;
+    }
+
+    /// Limits around the exact size, where failures happen deep in the value
+    #[test]
+    fn failed_pack_restores_near_limit(
+        value in any_value(),
+        data_slack in -8isize..=0,
+        aux_slack in -2isize..=0,
+    ) {
+        let (full_data, full_aux) = pack(value.clone());
+        let data_limit = full_data.len().saturating_add_signed(data_slack);
+        let aux_limit = full_aux.len().saturating_add_signed(aux_slack);
+        check_limited(value, &[], &[], data_limit, aux_limit)?;
+    }
+
+    /// Fixed buffers rewind too
+    #[test]
+    fn failed_pack_restores_slice_writer(value in any_value(), size in 0usize..256) {
+        let mut buffer = vec![0u8; size];
+        let mut writer = SliceWriter::new(&mut buffer);
+        let mut aux: Vec<Token> = Vec::new();
+        match value.clone().pack(&mut writer, &mut aux) {
+            Ok(()) => {
+                let unpacked: Any = unpack(writer.written(), aux, &UnpackConfig::default()).unwrap();
+                prop_assert_eq!(unpacked, value);
+            },
+            Err(err) => {
+                prop_assert_eq!(err.kind, PackErrorKind::DataFull);
+                prop_assert_eq!(err.value, value);
+                prop_assert!(writer.is_empty());
+                prop_assert!(aux.is_empty());
+            },
+        }
     }
 }

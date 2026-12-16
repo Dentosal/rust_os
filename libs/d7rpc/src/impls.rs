@@ -1,15 +1,21 @@
 use alloc::{string::String, vec::Vec};
 
-use crate::{RpcTransferFormat, UnpackConfig, error::*, io::*};
+use crate::{
+    RpcTransferFormat, UnpackConfig,
+    error::*,
+    io::*,
+    restore::{Mark, restore, rewind},
+};
 
 macro_rules! impl_integer {
     ($t:ty) => {
         impl<A> RpcTransferFormat<A> for $t {
             fn pack<D: PushData, X: PushAuxiliary<A>>(
                 self, data: &mut D, _auxiliary: &mut X,
-            ) -> Result<(), PackError<A>> {
-                data.extend(&self.to_le_bytes())?;
-                Ok(())
+            ) -> Result<(), PackError<Self>> {
+                // `extend` writes nothing on failure
+                data.extend(&self.to_le_bytes())
+                    .map_err(|DataFull| PackError::new(PackErrorKind::DataFull, self))
             }
 
             fn unpack<D: PullData, X: PullAuxiliary<A>>(
@@ -32,11 +38,11 @@ impl_integer!(i32);
 impl_integer!(i64);
 impl_integer!(i128);
 
-/// Length prefix of a sequence
+/// Length prefix of a sequence. Writes nothing on failure.
 fn pack_len<A, D: PushData, X: PushAuxiliary<A>>(
     len: usize, data: &mut D, auxiliary: &mut X,
-) -> Result<(), PackError<A>> {
-    RpcTransferFormat::<A>::pack(len as u64, data, auxiliary)
+) -> Result<(), PackErrorKind> {
+    RpcTransferFormat::<A>::pack(len as u64, data, auxiliary).map_err(|e| e.kind)
 }
 
 /// Read a length prefix, checking that `len` items of `T` fit in the allocation limit
@@ -57,12 +63,18 @@ fn unpack_len<A, T, D: PullData, X: PullAuxiliary<A>>(
 /// Borrowed slices pack like `Vec<T>`. They cannot implement `RpcTransferFormat`,
 /// as unpacking produces owned data: unpack these as `Vec<T>`.
 /// Packing consumes values, so each item is cloned.
+///
+/// On failure the sinks are rewound; the clones packed so far are dropped.
 pub fn pack_slice<A, T: RpcTransferFormat<A> + Clone, D: PushData, X: PushAuxiliary<A>>(
     items: &[T], data: &mut D, auxiliary: &mut X,
-) -> Result<(), PackError<A>> {
+) -> Result<(), PackErrorKind> {
+    let start = Mark::new(data, auxiliary);
     pack_len(items.len(), data, auxiliary)?;
     for item in items {
-        item.clone().pack(data, auxiliary)?;
+        if let Err(err) = item.clone().pack(data, auxiliary) {
+            rewind(start, data, auxiliary);
+            return Err(err.kind);
+        }
     }
     Ok(())
 }
@@ -70,10 +82,31 @@ pub fn pack_slice<A, T: RpcTransferFormat<A> + Clone, D: PushData, X: PushAuxili
 impl<A, T: RpcTransferFormat<A>> RpcTransferFormat<A> for Vec<T> {
     fn pack<D: PushData, X: PushAuxiliary<A>>(
         self, data: &mut D, auxiliary: &mut X,
-    ) -> Result<(), PackError<A>> {
-        pack_len(self.len(), data, auxiliary)?;
-        for item in self {
-            item.pack(data, auxiliary)?;
+    ) -> Result<(), PackError<Self>> {
+        let start = Mark::new(data, auxiliary);
+        if let Err(kind) = pack_len(self.len(), data, auxiliary) {
+            return Err(PackError::new(kind, self));
+        }
+        let mut items = self.into_iter();
+        let mut packed: usize = 0;
+        while let Some(item) = items.next() {
+            if let Err(err) = item.pack(data, auxiliary) {
+                // Unpack the length prefix and the items packed before this one
+                let mut restored = restore(start, data, auxiliary, |d, x, c| {
+                    let _len = <u64 as RpcTransferFormat<A>>::unpack(d, x, c)?;
+                    let mut restored = Vec::with_capacity(packed);
+                    for _ in 0..packed {
+                        restored.push(T::unpack(d, x, c)?);
+                    }
+                    Ok(restored)
+                });
+                return Err(err.map(|item| {
+                    restored.push(item);
+                    restored.extend(items);
+                    restored
+                }));
+            }
+            packed += 1;
         }
         Ok(())
     }
@@ -91,19 +124,24 @@ impl<A, T: RpcTransferFormat<A>> RpcTransferFormat<A> for Vec<T> {
 }
 
 /// Borrowed strings pack like `String`, see [`pack_slice`].
+/// On failure the sinks are rewound.
 pub fn pack_str<A, D: PushData, X: PushAuxiliary<A>>(
     s: &str, data: &mut D, auxiliary: &mut X,
-) -> Result<(), PackError<A>> {
+) -> Result<(), PackErrorKind> {
+    let start = Mark::new(data, auxiliary);
     pack_len(s.len(), data, auxiliary)?;
-    data.extend(s.as_bytes())?;
+    if data.extend(s.as_bytes()).is_err() {
+        rewind(start, data, auxiliary);
+        return Err(PackErrorKind::DataFull);
+    }
     Ok(())
 }
 
 impl<A> RpcTransferFormat<A> for String {
     fn pack<D: PushData, X: PushAuxiliary<A>>(
         self, data: &mut D, auxiliary: &mut X,
-    ) -> Result<(), PackError<A>> {
-        pack_str(&self, data, auxiliary)
+    ) -> Result<(), PackError<Self>> {
+        pack_str(&self, data, auxiliary).map_err(|kind| PackError::new(kind, self))
     }
 
     fn unpack<D: PullData, X: PullAuxiliary<A>>(
@@ -116,15 +154,40 @@ impl<A> RpcTransferFormat<A> for String {
     }
 }
 
+impl<A> RpcTransferFormat<A> for () {
+    fn pack<D: PushData, X: PushAuxiliary<A>>(
+        self, _data: &mut D, _auxiliary: &mut X,
+    ) -> Result<(), PackError<Self>> {
+        Ok(())
+    }
+
+    fn unpack<D: PullData, X: PullAuxiliary<A>>(
+        _data: &mut D, _auxiliary: &mut X, _config: &UnpackConfig,
+    ) -> Result<Self, UnpackError> {
+        Ok(())
+    }
+}
+
+/// Tuples pack as their head, then the tail as a smaller tuple.
+/// That has the same encoding as packing the fields in order,
+/// and needs only one restore step per level.
 macro_rules! impl_tuple {
-    ($($ty:ident $var:ident)*) => {
-        impl<A, $($ty: RpcTransferFormat<A>),*> RpcTransferFormat<A> for ($($ty,)*) {
-            #[allow(unused_variables)]
+    ($head_ty:ident $head:ident $($ty:ident $var:ident)*) => {
+        impl<A, $head_ty: RpcTransferFormat<A>, $($ty: RpcTransferFormat<A>),*> RpcTransferFormat<A>
+            for ($head_ty, $($ty,)*)
+        {
             fn pack<D: PushData, X: PushAuxiliary<A>>(
                 self, data: &mut D, auxiliary: &mut X,
-            ) -> Result<(), PackError<A>> {
-                let ($($var,)*) = self;
-                $($var.pack(data, auxiliary)?;)*
+            ) -> Result<(), PackError<Self>> {
+                let ($head, $($var,)*) = self;
+                let start = Mark::new(data, auxiliary);
+                if let Err(err) = $head.pack(data, auxiliary) {
+                    return Err(err.map(|$head| ($head, $($var,)*)));
+                }
+                if let Err(err) = ($($var,)*).pack(data, auxiliary) {
+                    let $head = restore(start, data, auxiliary, |d, x, c| $head_ty::unpack(d, x, c));
+                    return Err(err.map(|($($var,)*)| ($head, $($var,)*)));
+                }
                 Ok(())
             }
 
@@ -133,13 +196,15 @@ macro_rules! impl_tuple {
                 data: &mut D, auxiliary: &mut X, config: &UnpackConfig,
             ) -> Result<Self, UnpackError> {
                 // Tuple expressions are evaluated left to right, so fields unpack in order
-                Ok(($($ty::unpack(data, auxiliary, config)?,)*))
+                Ok((
+                    $head_ty::unpack(data, auxiliary, config)?,
+                    $($ty::unpack(data, auxiliary, config)?,)*
+                ))
             }
         }
     };
 }
 
-impl_tuple!();
 impl_tuple!(T0 v0);
 impl_tuple!(T0 v0 T1 v1);
 impl_tuple!(T0 v0 T1 v1 T2 v2);

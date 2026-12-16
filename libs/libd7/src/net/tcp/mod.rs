@@ -86,13 +86,13 @@ impl Stream {
     /// Connect to a given host and port.
     /// Use `port = 0` to auto-assign a free port.
     pub fn connect<A: ToSocketAddrs>(addr: A) -> Result<Self, Error> {
+        // Resolved first, so that a failure doesn't create a socket
+        let to = addr
+            .to_socket_addrs()?
+            .next()
+            .ok_or(NetworkError::InvalidSocketAddr)?;
         let inner = SocketInner::new(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0))?;
-        let r = inner.request(proto::Request::Connect {
-            to: addr
-                .to_socket_addrs()?
-                .next()
-                .ok_or(NetworkError::InvalidSocketAddr)?,
-        })?;
+        let r = inner.request(proto::Request::Connect { to })?;
         assert!(matches!(r, proto::Reply::NoData), "Invalid reply variant");
         Ok(Self { inner })
     }

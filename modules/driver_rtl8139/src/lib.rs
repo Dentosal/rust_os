@@ -69,13 +69,14 @@ fn main() -> ! {
     // Outgoing packets from netd
     let nic = NicSendServerBuilder {
         send: Box::new(|packet: Vec<u8>| {
-            log::debug!("rtl: SEND PKT");
+            log::info!("DEBUG rtl: send request, {} bytes", packet.len()); // TODO: remove
             // Sending panics on these, and they come from another process
             if packet.len() > rtl8139::PACKET_SIZE_MAX {
                 log::warn!("rtl: dropping a too large packet ({} bytes)", packet.len());
                 return;
             }
             device.borrow_mut().send(&packet);
+            log::info!("DEBUG rtl: sent to hardware"); // TODO: remove
         }),
     }
     .start();
@@ -88,13 +89,15 @@ fn main() -> ! {
         }
     }
 
-    log::debug!("rtl Ready");
+    log::info!("DEBUG rtl: ready, uplink connected: {}", uplink.is_some()); // TODO: remove
 
     loop {
         select! {
             one(irq) => {
-                log::debug!("rtl: IRQ NOTIFY");
+                let _ = irq.receive();
+
                 let received_packets = device.borrow_mut().notify_irq();
+                log::info!("DEBUG rtl: IRQ, {} packets received", received_packets.len()); // TODO: remove
                 for packet in received_packets {
                     let Some(uplink) = &uplink else {
                         log::trace!("rtl: no uplink, dropping a packet");

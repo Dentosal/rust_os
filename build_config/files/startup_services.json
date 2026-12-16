@@ -13,5 +13,11 @@
         "offers": ["register_nic"],
         "from_initrd": true,
         "executable": "netd"
+    },
+    {
+        "name": "example",
+        "description": "Example user binary",
+        "from_initrd": true,
+        "executable": "examplebin"
     }
 ]

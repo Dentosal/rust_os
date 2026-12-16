@@ -287,12 +287,12 @@ pub unsafe fn irq_set_handler(irq: u8, code: &mut [u8]) -> SyscallResult<()> {
     Ok(())
 }
 
-pub fn irq_subscribe(irq: u8) -> SyscallResult<RawCapability> {
+pub fn irq_subscribe(irq: u8) -> SyscallResult<Receiver> {
     unsafe {
         let slot = syscall!(SyscallNumber::irq_subscribe; irq as u64)?.0;
-        Ok(RawCapability::from_cap_slot(
+        Ok(Receiver::from_raw(RawCapability::from_cap_slot(
             slot.try_into().expect("TODO: err"),
-        ))
+        )))
     }
 }
 

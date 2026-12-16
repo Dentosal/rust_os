@@ -15,6 +15,9 @@ pub struct DnsResolver {
     /// TODO: cache?
     /// TODO: timeout and retrying
     pending_requests: Vec<(u16, Query, DeferredReply<Answer>)>,
+    /// Requests that couldn't be sent yet, e.g. before DHCP and ARP of the router
+    /// TODO: timeout, so that these don't wait forever without a network
+    waiting_for_network: Vec<(Query, DeferredReply<Answer>)>,
 }
 
 impl DnsResolver {
@@ -22,6 +25,7 @@ impl DnsResolver {
         Self {
             servers: DEFAULT_NAMESERVERS.to_vec(),
             pending_requests: Vec::new(),
+            waiting_for_network: Vec::new(),
         }
     }
 
@@ -61,10 +65,17 @@ impl DnsResolver {
                 self.pending_requests.push((req_id, query, user_reply));
             },
             Err(SendError) => {
-                log::warn!("Send failed");
-                // TODO: a distinct error: this isn't the nameserver's answer
-                user_reply.reply(Err(dns::NxDomain));
+                log::debug!("Network not ready, DNS request waits");
+                self.waiting_for_network.push((query, user_reply));
             },
+        }
+    }
+
+    /// Retry requests waiting for the network.
+    /// Must be called without holding `NET_STATE`.
+    pub fn retry_waiting(&mut self) {
+        for (query, user_reply) in core::mem::take(&mut self.waiting_for_network) {
+            self.user_resolve(user_reply, query);
         }
     }
 }

@@ -329,14 +329,6 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                             permissions: permissions & specific_permissions,
                         }
                     },
-                    Object::Irq { number } => {
-                        if specific_permissions != 0 {
-                            return SyscallResult::Continue(Err(
-                                ErrorCode::cap_permissions_unsupported.into(),
-                            ));
-                        }
-                        Object::Irq { number }
-                    },
                     Object::Process { id, permissions } => {
                         let Some(specific_permissions) = specific_permissions
                             .try_into()
@@ -389,7 +381,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
                 };
 
-                log::debug!("[pid={:2}] cap_delete slot={}", pid, cap_slot);
+                log::trace!("[pid={:2}] cap_delete slot={}", pid, cap_slot);
 
                 match process.remove_capability(cap_slot) {
                     Some(_) => SyscallResult::Continue(Ok((0, 0, 0))),
@@ -720,7 +712,6 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                         Object::Sender { target, badge } => {
                             todo!("Wait for space in the buffer");
                         },
-                        Object::Irq { number } => WaitFor::Irq(*number),
                         other => {
                             return SyscallResult::Continue(Err(
                                 ErrorCode::cap_type_unsupported.into()
@@ -782,14 +773,19 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
             },
             SC::irq_subscribe => {
                 let (irq_number, _, _, _, _, _) = rsc.args;
-                let number = irq_number.try_into().expect("TODO: error handling");
-                let cap_slot = process.next_capability_id;
-                process.capabilities.insert(cap_slot, Capability {
-                    permissions: Permissions::empty(),
-                    object: Object::Irq { number },
-                });
+                let number: u8 = irq_number.try_into().expect("TODO: error handling");
+                let mailbox = Arc::new(Mutex::new(Mailbox::new()));
+                let sender = Arc::downgrade(&mailbox);
+                sched.register_irq(number, sender);
+                let cap_id_start = process.next_capability_id;
+                process
+                    .capabilities
+                    .insert(process.next_capability_id, Capability {
+                        permissions: Permissions::all(),
+                        object: Object::Receiver(mailbox),
+                    });
                 process.next_capability_id = process.next_capability_id.strict_add(1);
-                SyscallResult::Continue(Ok((cap_slot as u64, 0, 0)))
+                SyscallResult::Continue(Ok((cap_id_start as u64, 0, 0)))
             },
             SC::mmap_physical => {
                 use d7abi::MemoryProtectionFlags as PFlags;

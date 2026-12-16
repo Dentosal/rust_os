@@ -414,7 +414,7 @@ impl RTL8139 {
                 break;
             }
 
-            log::debug!("IRQ status={:?}", status);
+            log::info!("DEBUG rtl: IRQ status={:?}", status); // TODO: remove
 
             if status.contains(IntFlags::RXOK) {
                 log::debug!("rx ready");

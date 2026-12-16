@@ -57,7 +57,9 @@ pub struct Driver {
     path: String,
 }
 
-static NEXT_SOCKET_ID: AtomicU64 = AtomicU64::new(0);
+/// Socket ids are the badges of the sockets' `TcpSocket` senders,
+/// so they skip the public badge
+static NEXT_SOCKET_ID: AtomicU64 = AtomicU64::new(libd7::ipc::PUBLIC_BADGE + 1);
 
 fn new_socket_id() -> SocketId {
     SocketId::from_u64(NEXT_SOCKET_ID.fetch_add(1, Ordering::SeqCst))
@@ -118,6 +120,8 @@ pub fn send_frame(frame: &[u8]) {
 }
 
 pub fn try_send_frame(frame: &[u8]) -> Result<(), NetworkError> {
+    log::info!("Sending net frame {frame:?}");
+
     let src_mac = ethernet::Frame::from_bytes(frame).header.src_mac;
     let nics = NICS.lock();
     let (_, nic) = nics
@@ -170,8 +174,10 @@ pub fn on_packet(packet: &[u8]) {
     match frame.header.ethertype {
         EtherType::ARP => {
             let arp_packet = arp::Packet::from_bytes(&frame.payload);
-            log::trace!("ARP: pckt {:?}", arp_packet);
+            log::debug!("ARP: pckt {:?}", arp_packet);
             arp_handler::handle_arp_packet(&frame, &arp_packet);
+            // The router's MAC address may be known now, so DNS requests can be sent
+            DNS_RESOLVER.write().retry_waiting();
         },
         EtherType::Ipv4 => {
             let ip_packet = ipv4::Packet::from_bytes(&frame.payload);
@@ -260,7 +266,10 @@ fn main() -> ! {
     // NICs register here, and deliver received packets
     let uplink = UplinkServerBuilder {
         register: Box::new(register_nic),
-        received: Box::new(|packet: Vec<u8>| on_packet(&packet)),
+        received: Box::new(|packet: Vec<u8>| {
+            log::info!("DEBUG netd: received {} bytes", packet.len()); // TODO: remove
+            on_packet(&packet)
+        }),
     }
     .start();
 

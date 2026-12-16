@@ -146,6 +146,8 @@ pub fn service(
     let input_trait = syn::parse_macro_input!(item as syn::ItemTrait);
 
     let ident = input_trait.ident;
+    // For log messages
+    let service_name = ident.to_string();
     let server_builder_ident = syn::Ident::new(&format!("{ident}ServerBuilder"), ident.span());
     let server_state_ident = syn::Ident::new(&format!("{ident}ServerState"), ident.span());
     let server_ident = syn::Ident::new(&format!("{ident}Server"), ident.span());
@@ -491,14 +493,16 @@ pub fn service(
                 let method_index = u16::from_le_bytes(method_index_data);
                 // The public sender is shared, so it has no return channel of its own
                 if badge == ::libd7::ipc::PUBLIC_BADGE && method_index != u16::MAX {
-                    ::libd7::log::warn!("Call on the public sender: connect first (connect_public)");
+                    ::libd7::log::warn!(
+                        "{}: call {} on the public sender: connect first (connect_public)",
+                        #service_name, method_index
+                    );
                     return;
                 }
                 match method_index {
                     #(#method_index_arms)*
                     u16::MAX => {
                         // Used for protocol internals.
-                        ::libd7::log::warn!("{:?} {:?}", &args_data, &caps);
                         let Ok(call) = ::libd7::d7rpc::ipc_unpack::<ProtocolInternalCall, _>(
                             args_data,
                             caps
@@ -510,7 +514,7 @@ pub fn service(
                         let public = badge == ::libd7::ipc::PUBLIC_BADGE;
                         match call {
                             ProtocolInternalCall::RegisterReturn(_) if public => {
-                                ::libd7::log::warn!("RegisterReturn on the public sender: connect first");
+                                ::libd7::log::warn!("{}: RegisterReturn on the public sender: connect first", #service_name);
                             },
                             ProtocolInternalCall::RegisterReturn(return_tx) => {
                                 // Borrow ends with this statement
@@ -521,7 +525,7 @@ pub fn service(
                             },
                             ProtocolInternalCall::MintNewClient(reply_tx) => {
                                 if !public {
-                                    ::libd7::log::warn!("MintNewClient on a client sender: only on the public one");
+                                    ::libd7::log::warn!("{}: MintNewClient on a client sender: only on the public one", #service_name);
                                     return;
                                 }
                                 ::libd7::ipc::send_reply(&reply_tx, self.make_client());

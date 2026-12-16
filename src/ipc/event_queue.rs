@@ -74,7 +74,6 @@ impl<T> EventQueue<T> {
 impl<T> Drop for EventQueue<T> {
     /// Wakeup anyone waiting for this queue once it gets dropped
     fn drop(&mut self) {
-        log::warn!("Drop EventQueue {:?}", self.event);
         if let Some(event) = self.event.take() {
             // TODO: insert this into scheduler queue instead of locking here, this can panic/deadlock
             log::warn!("Waking up dropped EventQueue listeners");

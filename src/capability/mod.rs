@@ -34,8 +34,6 @@ pub enum Object {
         pages: Arc<[Allocation]>,
         permissions: MemoryPermissions,
     },
-    /// Wait for IRQ to trigger. Currently just a token object that anyone can request.
-    Irq { number: u8 },
     /// Process control permissions
     Process {
         id: ProcessId,

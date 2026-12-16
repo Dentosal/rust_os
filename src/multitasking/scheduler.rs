@@ -1,10 +1,12 @@
 use alloc::string::String;
+use alloc::sync::Weak;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use hashbrown::HashMap;
 use spin::Mutex;
 use x86_64::{PhysAddr, VirtAddr};
 
+use crate::ipc::{Mailbox, TriggerEvent};
 use crate::memory;
 use crate::memory::phys::OutOfMemory;
 use crate::multitasking::ExplicitEventId;
@@ -44,6 +46,9 @@ pub struct Scheduler {
     processes: HashMap<ProcessId, Process>,
     /// Queues for different types of scheduling
     queues: Queues,
+    /// IRQ mailboxes
+    /// TODO: this should probably not live here
+    irq_subscribers: HashMap<u8, Vec<Weak<Mutex<Mailbox>>>>,
     /// Id of the currently running process
     running: Option<ProcessId>,
     /// End of the timeslice of the currently running process
@@ -56,6 +61,7 @@ impl Scheduler {
         Self {
             processes: HashMap::new(),
             queues: Queues::new(),
+            irq_subscribers: HashMap::new(),
             running: None,
             running_timeslice_end: None,
             next_pid: ProcessId::first(),
@@ -256,8 +262,36 @@ impl Scheduler {
         waitfor.try_resolve_immediate(&self.queues, self.running.expect("No process running"))
     }
 
+    pub fn register_irq(
+        &mut self, number: u8, sender: alloc::sync::Weak<spin::mutex::Mutex<Mailbox>>,
+    ) {
+        self.irq_subscribers.entry(number).or_default().push(sender);
+    }
+
     /// Relay irq to queues
     pub fn on_irq(&mut self, irq: u8) {
+        if let Some(subscriptions) = self.irq_subscribers.get_mut(&irq) {
+            // Send out message to all subscriptions. Ignore full mailboxes, and clear removed ones.
+            subscriptions.retain_mut(|sub| {
+                let Some(mailbox) = sub.upgrade() else {
+                    return false;
+                };
+                let event =
+                    mailbox
+                        .try_lock()
+                        .expect("Locked?")
+                        .push_unreliable(crate::ipc::Message {
+                            data: Vec::new(),
+                            capabilities: Vec::new(),
+                            badge: 0,
+                        });
+                if let Some(TriggerEvent(event_id)) = event {
+                    self.queues.on_explicit_event(event_id);
+                }
+                true
+            });
+        }
+
         self.queues.on_irq(irq);
     }
 

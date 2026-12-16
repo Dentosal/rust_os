@@ -299,9 +299,13 @@ impl TcpHandler {
                         .remove(&socket_id)
                         .expect("Socket has been removed incorrectly");
                     self.bindings.retain(|_, b| *b != socket_id);
-                    let r = s.call_abort().map(|()| Reply::NoData).map_err(|e| e.into());
+                    // Fails if there's nothing to abort, e.g. if the socket was never connected
+                    if let Err(err) = s.call_abort() {
+                        log::trace!("Aborting a removed socket: {:?}", err);
+                    }
                     // TODO: drop the socket's return channel from the TcpSocket server
-                    reply_ctx.reply(r);
+                    // The protocol requires a success reply to Remove
+                    reply_ctx.reply(Ok(Reply::NoData));
                     return false;
                 },
                 Request::Accept => {

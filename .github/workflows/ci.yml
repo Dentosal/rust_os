@@ -15,44 +15,36 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
 
       - name: Install APT packages
         run: |
           sudo apt-get update \
-          && sudo apt-get install -y nasm binutils ninja-build qemu-system
+          && sudo apt-get install -y nasm binutils ninja-build qemu-system-x86
 
       - name: Install latest nightly
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@nightly
         with:
-          toolchain: nightly
-          override: true
           components: rustfmt, clippy, rust-src
 
-      - name: Install tooling
-        uses: actions-rs/cargo@v1
+      - uses: actions/setup-python@v5
         with:
-          command: fmt
-          args: --check
-
-      - uses: actions/setup-python@v2
-        with:
-          python-version: '3.8'
+          python-version: '3.13'
 
       - name: "Install pip packages"
         run: python3 -m pip install toml types-toml natsort mypy
 
       - name: Clone constcodegen
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
         with:
           repository: Dentosal/constcodegen
           path: ./constcodegen
 
-      - uses: actions/cache@v3
+      - uses: actions/cache@v4
         id: cache-constcodegen
         with:
           path: ~/.cargo/bin/constcodegen
-          key: ${{ hashFiles('./constcodegen/Cargo.toml') }}-${{ hashFiles('./constcodegen/src/**') }}
+          key: constcodegen-${{ hashFiles('./constcodegen/Cargo.toml') }}-${{ hashFiles('./constcodegen/src/**') }}
 
       - name: Build constcodegen
         if: steps.cache-constcodegen.outputs.cache-hit != 'true'
@@ -64,20 +56,13 @@ jobs:
       - run: python3 build_config/configure.py && ninja
 
       - name: Run cargo fmt --check
-        uses: actions-rs/cargo@v1
-        with:
-          command: fmt
-          args: --check
+        run: cargo fmt --check
 
-      - name: Run cargo clippy
-        uses: actions-rs/cargo@v1
-        with:
-          command: clippy
+      - name: Run clippy for all crates
+        run: ninja clippy
 
       - name: Run cargo test
-        uses: actions-rs/cargo@v1
-        with:
-          command: test
+        run: cargo test
 
       - name: Run OS self-test
         run: |

@@ -1,0 +1,2 @@
+[build]
+build-dir = "target" # use combined dir for intermediate build steps

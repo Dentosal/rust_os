@@ -151,7 +151,7 @@ def cmd_cargo_bin(pdir: Path, binary: str) -> Command:
 
     return Rule(
         "cargo_bin",
-        outputs=[pdir / "target" / "debug" / binary],
+        outputs=[pdir / "target" / "release" / binary],
         description="Invoke cargo to build a native binary.",
         command=[
             f"cd {pdir.resolve(strict=True)}",
@@ -159,7 +159,7 @@ def cmd_cargo_bin(pdir: Path, binary: str) -> Command:
             + " --config 'future-incompat-report.frequency=\"never\"' --color=always",
             "cd -",
         ],
-        depfile=pdir / f"target/debug/{binary}.d",
+        depfile=pdir / f"target/release/{binary}.d",
     ).extend_to_command()
 
 
@@ -326,7 +326,7 @@ with open(OUTPUT_FILE, "w") as f:
                 f"dd if={files.KERNEL_STRIPPED} of={files.DISK_IMG} conv=notrunc bs=512 seek={BOOTLOADER_SECTOR_COUNT}",
                 " ".join(
                     [
-                        str(ROOT_DIR / "libs/d7initrd/target/debug/mkimg"),
+                        str(ROOT_DIR / "libs/d7initrd/target/release/mkimg"),
                         str(files.DISK_IMG),
                         "$$(python3 -c 'import os; print(os.stat(\""
                         + str(files.KERNEL_STRIPPED)
@@ -344,7 +344,7 @@ with open(OUTPUT_FILE, "w") as f:
                 files.BOOT2,
                 files.KERNEL_STRIPPED,
                 ROOT_DIR / "build/process_common.bin",
-                ROOT_DIR / "libs/d7initrd/target/debug/mkimg",
+                ROOT_DIR / "libs/d7initrd/target/release/mkimg",
             ]
             + [Path(v) for v in initrd_files.values()]
         )
@@ -428,7 +428,7 @@ with open(OUTPUT_FILE, "w") as f:
                     map(
                         str,
                         [
-                            ROOT_DIR / "libs/elf2bin/target/debug/elf2bin",
+                            ROOT_DIR / "libs/elf2bin/target/release/elf2bin",
                             ROOT_DIR / "build/boot/stage2.elf",
                             ROOT_DIR / "build/boot/stage2.bin",
                         ],
@@ -446,7 +446,7 @@ with open(OUTPUT_FILE, "w") as f:
         ).extend_to_command(
             inputs=[
                 ROOT_DIR / "build/boot/stage2.elf",
-                ROOT_DIR / "libs/elf2bin/target/debug/elf2bin",
+                ROOT_DIR / "libs/elf2bin/target/release/elf2bin",
             ]
         )
     )

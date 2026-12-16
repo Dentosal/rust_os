@@ -2,7 +2,7 @@ use alloc::sync::{Arc, Weak};
 use d7abi::process::ProcessId;
 use spin::Mutex;
 
-use crate::{ipc::Mailbox, memory::phys::Allocation, multitasking::ExplicitEventId};
+use crate::{ipc::Mailbox, memory::phys::Allocation};
 
 pub type CapabilitySlot = u32;
 

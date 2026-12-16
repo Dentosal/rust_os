@@ -1,10 +1,8 @@
 use alloc::collections::VecDeque;
-use alloc::vec::Vec;
-use core::arch::asm;
 use core::fmt::Write;
 use core::hint;
 use core::sync::atomic::{AtomicBool, Ordering};
-use log::{Level, Metadata, Record};
+use log::{Metadata, Record};
 use spin::Mutex;
 
 /// Disable logging directly to the built-in vga buffer.

@@ -1,5 +1,6 @@
+#![allow(dead_code)]
+
 use core::arch::asm;
-use core::mem;
 
 use spin::{Mutex, Once};
 use x86_64::PhysAddr;

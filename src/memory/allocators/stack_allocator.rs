@@ -1,5 +1,3 @@
-use core::alloc::Layout;
-use x86_64::structures::paging as pg;
 use x86_64::structures::paging::page_table::PageTableFlags as Flags;
 
 use crate::memory::{paging::PAGE_MAP, phys, prelude::*, virt};
@@ -7,6 +5,7 @@ use crate::memory::{paging::PAGE_MAP, phys, prelude::*, virt};
 #[derive(Debug)]
 pub struct Stack {
     pub top: VirtAddr,
+    #[allow(dead_code)]
     pub bottom: VirtAddr,
 }
 

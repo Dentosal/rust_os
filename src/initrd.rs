@@ -3,12 +3,12 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
-use x86_64::{PhysAddr, VirtAddr};
+use x86_64::PhysAddr;
 
 use d7initrd::{FileEntry, HEADER_MAGIC, HEADER_SIZE_BYTES};
 
-use crate::memory::{self, phys_to_virt, prelude::*};
-use crate::util::elf_parser::{self, ELFData, ELFHeader, ELFProgramHeader};
+use crate::memory::{phys_to_virt, prelude::*};
+use crate::util::elf_parser::ELFData;
 
 #[derive(Debug)]
 struct InitRD {

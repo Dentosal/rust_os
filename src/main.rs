@@ -7,12 +7,6 @@
 #![allow(named_asm_labels)]
 // Code style (development time)
 #![allow(unused_macros)]
-#![allow(dead_code)]
-// Code style (temp)
-#![allow(unused_imports)]
-#![allow(unused_mut)]
-#![allow(unreachable_code)]
-#![allow(unused_unsafe)]
 // Disable some clippy lints
 #![allow(clippy::cast_ptr_alignment)]
 #![allow(clippy::empty_loop)]

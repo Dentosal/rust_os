@@ -1,5 +1,3 @@
-use alloc::boxed::Box;
-use core::mem;
 use core::slice;
 use x86_64::PhysAddr;
 

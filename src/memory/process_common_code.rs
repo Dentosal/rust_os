@@ -2,7 +2,7 @@ use core::ptr;
 use core::ptr::copy_nonoverlapping;
 use x86_64::structures::paging::PageTableFlags as Flags;
 
-use crate::memory::{self, paging::PAGE_MAP, phys, phys_to_virt, prelude::*};
+use crate::memory::{paging::PAGE_MAP, phys, phys_to_virt, prelude::*};
 
 pub static mut COMMON_ADDRESS_PHYS: u64 = 0; // Temp value
 pub const COMMON_ADDRESS_VIRT: u64 = 0x20_0000;

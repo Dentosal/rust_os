@@ -1,11 +1,6 @@
 use alloc::vec::Vec;
 
-use d7abi::process::ProcessResult;
-
-use crate::{
-    capability::Capability,
-    multitasking::{ExplicitEventId, Process, ProcessId, Scheduler, WaitFor},
-};
+use crate::{capability::Capability, multitasking::ExplicitEventId};
 
 mod event_queue;
 mod mailbox;

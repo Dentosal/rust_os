@@ -1,8 +1,7 @@
 use alloc::vec::Vec;
-use core::ptr;
 
 use crate::memory::phys::OutOfMemory;
-use crate::memory::{self, Page, phys, prelude::*};
+use crate::memory::{phys, prelude::*};
 use crate::util::elf_parser::*;
 
 /// A loaded and validated elf image

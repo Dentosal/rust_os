@@ -9,8 +9,8 @@ use crate::driver::vga_buffer::VGA_BUFFER_PHYSADDR;
 use crate::interrupt::idt;
 use crate::util::elf_parser::ELFData;
 
+use super::PhysFrame;
 use super::prelude::*;
-use super::{Page, PhysFrame, constants};
 
 mod mapper;
 
@@ -44,7 +44,7 @@ pub unsafe fn init(elf_metadata: ELFData) {
         log::debug!("Remapping kernel...");
 
         // Create new page table
-        let mut new_table = unsafe { PageMap::init(PT_VADDR, PT_PADDR, PT_VADDR) };
+        let mut new_table = PageMap::init(PT_VADDR, PT_PADDR, PT_VADDR);
 
         // Kernel code and data segments
         new_table.identity_map_elf(PT_VADDR, elf_metadata);
@@ -61,16 +61,12 @@ pub unsafe fn init(elf_metadata: ELFData) {
         assert_eq!(idt_frame, dma_start);
         let lowmem_frame = idt_frame;
 
-        unsafe {
-            new_table
-                .identity_map(PT_VADDR, lowmem_frame, Flags::PRESENT | Flags::WRITABLE)
-                .ignore();
-        }
+        new_table
+            .identity_map(PT_VADDR, lowmem_frame, Flags::PRESENT | Flags::WRITABLE)
+            .ignore();
 
         log::debug!("Switching to new table...");
-        unsafe {
-            new_table.activate();
-        }
+        new_table.activate();
         log::debug!("Switch done.");
         let mut pm = PAGE_MAP.try_lock().expect("Already locked");
         *pm = new_table;

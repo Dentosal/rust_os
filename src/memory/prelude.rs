@@ -18,9 +18,6 @@ pub const PAGE_SIZE_BYTES: u64 = 0x200_000;
 
 pub const MIN_PAGE_SIZE_BYTES: u64 = 0x1000;
 
-pub const MIN_PAGE_LAYOUT: Layout = unsafe {
-    Layout::from_size_align_unchecked(MIN_PAGE_SIZE_BYTES as usize, MIN_PAGE_SIZE_BYTES as usize)
-};
 pub const PAGE_LAYOUT: Layout = unsafe {
     Layout::from_size_align_unchecked(PAGE_SIZE_BYTES as usize, PAGE_SIZE_BYTES as usize)
 };
@@ -36,13 +33,10 @@ pub const fn page_align_up(bytes: u64) -> u64 {
 }
 
 pub type Page = pg::Page<PageSizeType>;
-pub type PageRange = pg::page::PageRange<PageSizeType>;
 pub type PhysFrame = pg::PhysFrame<PageSizeType>;
-pub type PhysFrameRange = pg::frame::PhysFrameRange<PageSizeType>;
 pub type PhysFrameRangeInclusive = pg::frame::PhysFrameRangeInclusive<PageSizeType>;
 trait Mapper = pg::Mapper<PageSizeType>;
 // pub trait FrameAllocator = pg::FrameAllocator<PageSizeType>;
-pub use x86_64::structures::paging::FrameAllocator;
 
 /// Numeric value of `PT_PADDR` for static assertions
 pub const PT_PADDR_INT: u64 = 0x1000_0000;

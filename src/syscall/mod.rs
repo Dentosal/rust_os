@@ -5,12 +5,10 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::convert::{TryFrom, TryInto};
-use core::time::Duration;
-use core::{fmt, mem, ptr};
+use core::{fmt, mem};
 use d7abi::ipc::{MAX_BYTES_PER_SEND, MAX_CAPABILITIES_PER_SELECT, MAX_CAPABILITIES_PER_SEND};
 use hashbrown::HashSet;
 use spin::Mutex;
-use x86_64::structures::paging::PageTableFlags as Flags;
 use x86_64::{PhysAddr, VirtAddr};
 
 use d7abi::{MintPermissions, SyscallErrorCode as ErrorCode};
@@ -697,22 +695,19 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 let mut conditions = Vec::new();
                 for (index, cap_slot) in caps_in.into_iter().take(caps_len as usize).enumerate() {
                     let Some(cap) = process.capabilities.get(&cap_slot) else {
-                        panic!("{index} {cap_slot} {}", caps_len);
                         return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
                     };
 
                     let condition = match &cap.object {
-                        Object::Process { id, permissions } => {
-                            todo!("Wait for process termination");
-                        },
+                        Object::Process { id, .. } => WaitFor::Process(*id),
                         Object::Receiver(mutex) => {
                             let mut mailbox = mutex.try_lock().expect("Mailbox locked?");
                             mailbox.wait_for()
                         },
-                        Object::Sender { target, badge } => {
+                        Object::Sender { .. } => {
                             todo!("Wait for space in the buffer");
                         },
-                        other => {
+                        _ => {
                             return SyscallResult::Continue(Err(
                                 ErrorCode::cap_type_unsupported.into()
                             ));
@@ -961,13 +956,13 @@ pub fn handle_syscall(pid: ProcessId) -> SyscallResultAction {
     let mut process = unsafe { sched.take_process_by_id(pid).expect("Process not found") };
 
     // Read process stack
-    let reg_rax: u64 = unsafe { process.read_stack_u64(0) };
-    let reg_rdi: u64 = unsafe { process.read_stack_u64(5) };
-    let reg_rsi: u64 = unsafe { process.read_stack_u64(4) };
-    let reg_rdx: u64 = unsafe { process.read_stack_u64(3) };
-    let reg_r8: u64 = unsafe { process.read_stack_u64(6) };
-    let reg_r9: u64 = unsafe { process.read_stack_u64(7) };
-    let reg_r10: u64 = unsafe { process.read_stack_u64(8) };
+    let reg_rax: u64 = process.read_stack_u64(0);
+    let reg_rdi: u64 = process.read_stack_u64(5);
+    let reg_rsi: u64 = process.read_stack_u64(4);
+    let reg_rdx: u64 = process.read_stack_u64(3);
+    let reg_r8: u64 = process.read_stack_u64(6);
+    let reg_r9: u64 = process.read_stack_u64(7);
+    let reg_r10: u64 = process.read_stack_u64(8);
 
     let rsc = RawSyscall {
         routine: reg_rax,
@@ -990,12 +985,10 @@ pub fn handle_syscall(pid: ProcessId) -> SyscallResultAction {
             Ok(v) => (1, v),
             Err(e) => (0, (e, 0, 0)),
         };
-        unsafe {
-            process.write_stack_u64(0, success); // rax
-            process.write_stack_u64(5, values.0); // rdi
-            process.write_stack_u64(4, values.1); // rsi
-            process.write_stack_u64(3, values.2); // rdx
-        }
+        process.write_stack_u64(0, success); // rax
+        process.write_stack_u64(5, values.0); // rdi
+        process.write_stack_u64(4, values.1); // rsi
+        process.write_stack_u64(3, values.2); // rdx
     }
 
     process.repeat_syscall = false;

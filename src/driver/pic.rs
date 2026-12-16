@@ -174,9 +174,7 @@ pub fn init() {
 }
 
 pub fn disable() {
-    unsafe {
-        PICS.lock().disable();
-    }
+    PICS.lock().disable();
 }
 
 pub fn is_enabled() -> bool {

@@ -1,5 +1,4 @@
 use alloc::collections::VecDeque;
-use alloc::string::String;
 use hashbrown::{HashMap, HashSet};
 
 use crate::multitasking::ProcessId;
@@ -40,8 +39,6 @@ pub struct Queues {
     wait_sleeping: VecDeque<(BSPInstant, WaitId)>,
     /// Waiting for a process to complete.
     wait_process: HashMap<ProcessId, HashSet<WaitId>>,
-    /// Waiting for a an IRQ to occur.
-    wait_irq: HashMap<u8, HashSet<WaitId>>,
     /// Waiting for an explict event
     wait_event: HashMap<ExplicitEventId, HashSet<WaitId>>,
 }
@@ -53,7 +50,6 @@ impl Queues {
             next_waitid: WaitId(0),
             wait_sleeping: VecDeque::new(),
             wait_process: HashMap::new(),
-            wait_irq: HashMap::new(),
             wait_event: HashMap::new(),
         }
     }
@@ -90,12 +86,6 @@ impl Queues {
             WaitFor::Process(wait_for_pid) => {
                 self.wait_process
                     .entry(wait_for_pid)
-                    .or_default()
-                    .insert(wait_id);
-            },
-            WaitFor::Irq(wait_for_irq) => {
-                self.wait_irq
-                    .entry(wait_for_irq)
                     .or_default()
                     .insert(wait_id);
             },
@@ -175,16 +165,6 @@ impl Queues {
         }
     }
 
-    /// When a listenable IRQ occurs
-    pub fn on_irq(&mut self, irq: u8) {
-        log::trace!("on_irq {:?}", irq);
-        if let Some(wait_ids) = self.wait_irq.remove(&irq) {
-            for wait_id in wait_ids {
-                self.trigger_wait(wait_id);
-            }
-        }
-    }
-
     /// When an explicit event is triggered
     pub fn on_explicit_event(&mut self, event_id: ExplicitEventId) {
         log::trace!("on_explicit_event {:?}", event_id);
@@ -193,65 +173,6 @@ impl Queues {
                 self.trigger_wait(wait_id);
             }
         }
-    }
-
-    /// Full-screen view of the current scheduler queue status
-    pub fn debug_view_string(&self) -> String {
-        let mut lines = format!(
-            "## QUEUE     OVERVIEW ##  Running queue {:?}\n",
-            self.running
-        );
-        let processes: HashSet<_> = self.waiting.values().collect();
-        for process in processes {
-            lines.push_str(&format!("{:?} <-", process));
-
-            let wait_ids: HashSet<_> = self
-                .waiting
-                .iter()
-                .filter_map(|(w, p)| if p == process { Some(w) } else { None })
-                .collect();
-
-            let w_timeout = self.wait_sleeping.iter().any(|(_, w)| wait_ids.contains(w));
-
-            if w_timeout {
-                lines.push_str(" timeout");
-            }
-
-            let w_processes: HashSet<_> = self
-                .wait_process
-                .iter()
-                .filter_map(|(pid, ws)| {
-                    if wait_ids.iter().any(|w| ws.contains(*w)) {
-                        None
-                    } else {
-                        Some(pid)
-                    }
-                })
-                .collect();
-
-            for wp in w_processes {
-                lines.push_str(&format!(" {:?}", wp));
-            }
-
-            let w_events: HashSet<_> = self
-                .wait_event
-                .iter()
-                .filter_map(|(eid, ws)| {
-                    if wait_ids.iter().any(|w| ws.contains(*w)) {
-                        None
-                    } else {
-                        Some(eid)
-                    }
-                })
-                .collect();
-
-            for we in w_events {
-                lines.push_str(&format!(" {:?}", we));
-            }
-
-            lines.push_str("\n");
-        }
-        lines
     }
 }
 

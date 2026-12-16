@@ -54,11 +54,6 @@ version = "0.10"
 default-features = false
 features = ["force-soft"]
 
-[dependencies.rand_core]
-version = "0.6"
-default-features = false
-features = ["alloc"]
-
 [dependencies.lazy_static]
 version = "1.4"
 features = ["spin_no_std"]

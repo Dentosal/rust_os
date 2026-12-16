@@ -7,6 +7,7 @@ use core::arch::asm;
 /// This should be used between deadlines if TSC value is near overflow.
 /// # Warning
 /// Do not reset the counter if a deadline is currently being used.
+#[allow(dead_code)]
 #[inline]
 pub fn reset() {
     unsafe {

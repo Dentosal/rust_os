@@ -1,5 +1,3 @@
-#![allow(unreachable_code)] // TODO remove this
-
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 

@@ -14,13 +14,13 @@ extern crate alloc;
 extern crate libd7;
 
 use core::cell::RefCell;
-use core::convert::TryInto;
+use core::mem;
 
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::{borrow::ToOwned, slice};
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashMap;
 
 use libd7::bootstrap::{self, BootstrapSend};
 use libd7::d7abi::{CapPermissions, MintPermissions};
@@ -29,16 +29,9 @@ use serde::{Deserialize, Serialize};
 
 use libd7::{
     VirtAddr,
-    d7abi::{
-        MemoryProtectionFlags,
-        ipc::protocol::{ProcessTerminated, service::*},
-        process::ProcessResult,
-    },
-    ipc::{self, Receiver, SendCap},
-    pinecone,
-    process::{Process, ProcessId},
-    select,
-    syscall::{self, SyscallResult},
+    d7abi::{MemoryProtectionFlags, ipc::protocol::service::*},
+    ipc::{self, Receiver},
+    select, syscall,
 };
 
 use d7_daemon_service_api::{ROUTING_LOOKUP, RoutingError, RoutingServerBuilder};
@@ -342,6 +335,8 @@ fn main() -> ! {
         let mut bootstrap_data = BootstrapSend::default();
         bootstrap_data.srv_dir = Some(ipc::Transfer::Move(directory_tx));
         bootstrap_data.send(&bootstrap).expect("TODO");
+
+        mem::forget(process); // Leak it
     }
 
     // Serve requests

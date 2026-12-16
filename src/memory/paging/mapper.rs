@@ -191,17 +191,16 @@ impl PageMap {
     pub unsafe fn map_to(
         &mut self, curr_addr: VirtAddr, page: Page, frame: PhysFrame, flags: Flags,
     ) -> MapperFlush<pg::Size2MiB> {
+        let i4 = page.p4_index();
+        let i3 = page.p3_index();
+        let i2 = page.p2_index();
+
+        // Tables under P4 need a translation when walking
+        let offset: isize = (curr_addr.as_u64() as isize) - (self.p4_addr().as_u64() as isize);
+
         unsafe {
-            let i4 = page.p4_index();
-            let i3 = page.p3_index();
-            let i2 = page.p2_index();
-
-            // Tables under P4 need a translation when walking
-            let offset: isize = (curr_addr.as_u64() as isize) - (self.p4_addr().as_u64() as isize);
-
             // Resolve the P2 table, filling in possibly missing higher-level tables,
             // and then map the actual address
-
             let p4: &mut PageTable = &mut *curr_addr.as_mut_ptr();
 
             let p3: &mut PageTable = if p4[i4].is_unused() {
@@ -214,7 +213,7 @@ impl PageMap {
                 self.table_count += 1;
                 p4[i4].set_addr(addr, pt_flags!(3));
                 let table: &mut PageTable =
-                    unsafe { &mut *((addr.as_u64() as isize + offset) as *mut PageTable) };
+                    { &mut *((addr.as_u64() as isize + offset) as *mut PageTable) };
                 table.zero();
                 table
             } else {
@@ -231,7 +230,7 @@ impl PageMap {
                 self.table_count += 1;
                 p3[i3].set_addr(addr, pt_flags!(3));
                 let table: &mut PageTable =
-                    unsafe { &mut *((addr.as_u64() as isize + offset) as *mut PageTable) };
+                    { &mut *((addr.as_u64() as isize + offset) as *mut PageTable) };
                 table.zero();
                 table
             } else {
@@ -260,25 +259,6 @@ impl PageMap {
                 Page::from_start_address(VirtAddr::new_unsafe(frame.start_address().as_u64()))
                     .expect("Invalid physical address: no corresponding virtual address");
             self.map_to(curr_addr, page, frame, flags)
-        }
-    }
-
-    /// Map other page table into this address space
-    pub unsafe fn map_table(
-        &mut self, curr_addr: VirtAddr, page: Page, other: &Self, writable: bool,
-    ) -> MapperFlush<pg::Size2MiB> {
-        unsafe {
-            let mut flags = Flags::PRESENT | Flags::NO_EXECUTE;
-            if writable {
-                flags |= Flags::WRITABLE;
-            }
-
-            self.map_to(
-                curr_addr,
-                page,
-                PhysFrame::from_start_address(other.p4_addr()).unwrap(),
-                flags,
-            )
         }
     }
 
@@ -332,8 +312,9 @@ impl<S: PageSize> MapperFlush<S> {
 
     /// Flush the page from the TLB
     pub fn flush(self) {
-        // x86_64::instructions::tlb::flush(self.0.start_address());
-        x86_64::instructions::tlb::flush_all();
+        x86_64::instructions::tlb::flush(self.0.start_address());
+        // TODO: bached flushing, later?
+        // x86_64::instructions::tlb::flush_all();
     }
 
     /// Explicitly skip flushing the change

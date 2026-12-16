@@ -2,7 +2,6 @@ use core::mem::size_of;
 use core::ptr;
 use core::sync::atomic::{AtomicU8, Ordering};
 use x86_64::structures::gdt::SegmentSelector;
-use x86_64::structures::tss::TaskStateSegment;
 use x86_64::{PrivilegeLevel, VirtAddr};
 
 pub use x86_64::structures::gdt::Descriptor;

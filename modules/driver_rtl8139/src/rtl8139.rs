@@ -1,4 +1,5 @@
 //! https://wiki.osdev.org/RTL8139
+#![allow(dead_code)]
 
 use alloc::vec::Vec;
 use bitflags::bitflags;

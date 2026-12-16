@@ -8,7 +8,6 @@ use allogator::BlockLLAllocator;
 
 use super::{
     PAGE_LAYOUT,
-    area::PhysMemoryRange,
     phys::{self, AllocationSet},
 };
 

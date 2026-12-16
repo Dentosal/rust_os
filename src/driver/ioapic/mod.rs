@@ -1,12 +1,13 @@
 //! https://wiki.osdev.org/IOAPIC
 
+#![allow(dead_code)]
+
 use core::ptr;
 use core::sync::atomic::{AtomicBool, Ordering};
-use x86_64::{PhysAddr, VirtAddr};
+use x86_64::PhysAddr;
 
 use crate::driver::acpi::ACPI_DATA;
 use crate::memory;
-use crate::smp::ProcessorId;
 
 pub mod io;
 pub mod lapic;

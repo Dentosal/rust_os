@@ -5,11 +5,8 @@ use x86_64::{PhysAddr, VirtAddr};
 
 use crate::driver::pic;
 use crate::multitasking::process::ProcessSwitchInfo;
-use crate::multitasking::{
-    Process, ProcessId, ProcessSwitch, SCHEDULER, SCHEDULER_ENABLED, process,
-};
+use crate::multitasking::{ProcessId, ProcessSwitch, SCHEDULER, SCHEDULER_ENABLED, process};
 use crate::smp;
-use crate::syscall::RawSyscall;
 
 /// Breakpoint handler
 pub(super) unsafe fn exception_bp(stack_frame: InterruptStackFrame) {
@@ -129,7 +126,6 @@ pub(super) unsafe extern "sysv64" fn exception_tsc_deadline(_: u64) -> u128 {
                         0
                     }
                 },
-                ProcessSwitch::Continue => 0,
                 ProcessSwitch::Idle => 0,
             }
         } else {
@@ -166,13 +162,8 @@ pub(super) unsafe fn exception_irq1() {
             }
         }
 
-        // Read byte
-        let byte = port_ps2_data.read();
-
-        // Send to driver
-        let mut sched = SCHEDULER.try_lock().unwrap();
-        // TODO: installable IRQ handler
-        // crate::ipc::kernel_publish(&mut sched, "irq/keyboard", &byte);
+        // Read byte to clean it
+        let _ = port_ps2_data.read();
 
         // Interrupt over
         pic::PICS.lock().notify_eoi(0x21);
@@ -241,7 +232,7 @@ pub(super) unsafe extern "sysv64" fn irq_dynamic(interrupt: u64) -> u128 {
 
         log::trace!("irq_dynamic: Switching to {:?}", next_process);
         match next_process {
-            ProcessSwitch::Continue | ProcessSwitch::Idle => 0,
+            ProcessSwitch::Idle => 0,
             ProcessSwitch::Switch(process) => return_process(process),
             ProcessSwitch::RepeatSyscall(process) => {
                 if let Some(inner_process) = handle_repeat_syscall(process) {
@@ -330,7 +321,6 @@ unsafe extern "C" fn process_interrupt_inner(
             ($next_process:expr) => {{
                 log::trace!("Switching to {:?}", $next_process);
                 match $next_process {
-                    ProcessSwitch::Continue => {},
                     ProcessSwitch::Idle => {
                         idle();
                     },
@@ -453,7 +443,7 @@ fn fail(pid: ProcessId, error: process::Error) -> ! {
 
 /// Terminate the give process and switch to the next one
 fn terminate(pid: ProcessId, result: process::ProcessResult) -> ! {
-    let next_process = unsafe {
+    let next_process = {
         let mut sched = SCHEDULER.try_lock().expect("Sched unlock");
         sched.terminate_and_switch(pid, result)
     };
@@ -465,7 +455,6 @@ fn terminate(pid: ProcessId, result: process::ProcessResult) -> ! {
     );
 
     match next_process {
-        ProcessSwitch::Continue => unreachable!(),
         ProcessSwitch::Idle => {
             idle();
         },
@@ -493,7 +482,6 @@ fn idle() -> ! {
             cav = const COMMON_ADDRESS_VIRT,
             options(nostack, noreturn)
         );
-        ::core::hint::unreachable_unchecked();
     }
 }
 
@@ -511,7 +499,6 @@ fn immediate_switch_to(process: ProcessSwitchInfo) -> ! {
             in("rax") process.p4addr.as_u64(),
             options(nostack, noreturn)
         );
-        ::core::hint::unreachable_unchecked();
     }
 }
 
@@ -520,7 +507,7 @@ fn immediate_switch_to(process: ProcessSwitchInfo) -> ! {
 #[must_use]
 unsafe fn handle_repeat_syscall(p: ProcessSwitchInfo) -> Option<ProcessSwitchInfo> {
     unsafe {
-        use crate::syscall::{SyscallResult, SyscallResultAction, handle_syscall};
+        use crate::syscall::{SyscallResultAction, handle_syscall};
         log::trace!("handle_repeat_syscall {p:?}");
         match handle_syscall(p.pid) {
             SyscallResultAction::Terminate(status) => terminate(p.pid, status),
@@ -533,7 +520,6 @@ unsafe fn handle_repeat_syscall(p: ProcessSwitchInfo) -> Option<ProcessSwitchInf
                         .switch(Some(schedule))
                 };
                 match next_process {
-                    ProcessSwitch::Continue => None,
                     ProcessSwitch::Idle => None,
                     ProcessSwitch::Switch(inner_p) => Some(inner_p),
                     ProcessSwitch::RepeatSyscall(inner_p) => {

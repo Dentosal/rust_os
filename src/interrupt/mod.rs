@@ -1,15 +1,12 @@
-use spin::{Mutex, Once};
 use x86_64::PrivilegeLevel;
 use x86_64::VirtAddr;
 use x86_64::instructions::segmentation::{CS, Segment};
 use x86_64::instructions::tables::{lidt, load_tss};
 use x86_64::structures::DescriptorTablePointer;
-use x86_64::structures::gdt::SegmentSelector;
 use x86_64::structures::idt::InterruptStackFrame;
 use x86_64::structures::tss::TaskStateSegment;
 
-use core::fmt;
-use core::mem::{self, MaybeUninit};
+use core::mem;
 use core::ptr;
 
 use crate::memory;
@@ -22,44 +19,6 @@ pub mod idt;
 mod tss;
 
 use self::handler::*;
-
-#[derive(Clone, Copy)]
-#[repr(C, packed)]
-pub struct ExceptionStackFrame {
-    instruction_pointer: u64,
-    code_segment: u64,
-    cpu_flags: u64,
-    stack_pointer: u64,
-    stack_segment: u64,
-}
-impl fmt::Display for ExceptionStackFrame {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let ip = self.instruction_pointer;
-        let cs = self.code_segment;
-        let fl = self.cpu_flags;
-        let sp = self.stack_pointer;
-        let ss = self.stack_segment;
-
-        write!(
-            f,
-            concat!(
-                "ExceptionStackFrame {{\n",
-                "  rip: {:#x},\n",
-                "  cs: {:#x},\n",
-                "  flags: {:#x},\n",
-                "  rsp: {:#x},\n",
-                "  ss: {:#x}\n",
-                "}}"
-            ),
-            ip, cs, fl, sp, ss
-        )
-    }
-}
-impl fmt::Debug for ExceptionStackFrame {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", self)
-    }
-}
 
 /// Write process descriptor tables (IDT, GDT) to given address
 pub unsafe fn write_process_dts(dst: VirtAddr, idt_table: VirtAddr) {

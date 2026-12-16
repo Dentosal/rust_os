@@ -2,7 +2,7 @@
 //! UART, output only, COM1 only
 
 use core::sync::atomic::{AtomicBool, Ordering};
-use cpuio::{inb, inw, outb};
+use cpuio::{inb, outb};
 
 const COM1: u16 = 0x3f8;
 

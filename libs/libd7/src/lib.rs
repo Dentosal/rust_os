@@ -3,7 +3,6 @@
 #![deny(unused_must_use)]
 #![deny(unused_assignments)]
 #![deny(clippy::missing_safety_doc)]
-#![allow(clippy::empty_loop)]
 // no_std
 #![no_std]
 // Unstable features

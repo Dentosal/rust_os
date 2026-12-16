@@ -145,7 +145,8 @@ def cmd_cargo_bin(pdir: Path, binary: str) -> Command:
         description="Invoke cargo to build a native binary.",
         command=[
             f"cd {pdir.resolve(strict=True)}",
-            f"cargo build --color=always --bin {binary}",
+            f"cargo build --bin {binary} --release"
+            + " --config 'future-incompat-report.frequency=\"never\"' --color=always",
             "cd -",
         ],
         depfile=pdir / f"target/debug/{binary}.d",
@@ -164,7 +165,8 @@ def cmd_cargo_cross_bin(
         outputs=[pdir / "target" / target_json.stem / "release" / cratename],
         command=[
             f"cd {pdir.resolve(strict=True)}",
-            f"cargo build --target {target_json.resolve(strict=True)} --color=always --release"
+            f"cargo build --target {target_json.resolve(strict=True)} --release"
+            + " --config 'future-incompat-report.frequency=\"never\"' --color=always"
             + " -Z build-std=core,alloc -Zjson-target-spec  -Z build-std-features=compiler-builtins-mem"
             + (f" --features {features}" if features else ""),
             "cd -",
@@ -185,7 +187,8 @@ def cmd_cargo_cross_lib(
         outputs=[pdir / "target" / target_json.stem / "release" / f"lib{cratename}.a"],
         command=[
             f"cd {pdir.resolve(strict=True)}",
-            f"cargo build --target {target_json.resolve(strict=True)} --color=always --release"
+            f"cargo build --target {target_json.resolve(strict=True)} --release"
+            + " --config 'future-incompat-report.frequency=\"never\"' --color=always"
             + " -Z build-std=core,alloc -Zjson-target-spec -Z build-std-features=compiler-builtins-mem"
             + (f" --features {features}" if features else ""),
             "cd -",

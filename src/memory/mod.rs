@@ -1,12 +1,4 @@
-use alloc::vec::Vec;
-use core::alloc::Layout;
-use core::mem;
-use core::ptr;
-use core::slice;
 use core::sync::atomic::{AtomicBool, Ordering};
-use spin::Mutex;
-use x86_64::structures::paging as pg;
-use x86_64::structures::paging::Mapper;
 use x86_64::structures::paging::PageTableFlags as Flags;
 
 mod allocators;
@@ -23,13 +15,10 @@ pub mod phys;
 pub mod rust_heap;
 pub mod virt;
 
-use crate::multitasking::Process;
 use crate::util::elf_parser;
 
 pub use self::allocators::*;
 pub use self::prelude::*;
-
-use self::paging::PageMap;
 
 /// Flag to determine if allocations are available
 static ALLOCATOR_READY: AtomicBool = AtomicBool::new(false);
@@ -43,19 +32,17 @@ pub fn can_allocate() -> bool {
 pub unsafe fn init() -> crate::initrd::Info {
     unsafe {
         // Receive raw kernel elf image data before it's overwritten
-        let elf_metadata = unsafe { elf_parser::parse_kernel_elf() };
+        let elf_metadata = elf_parser::parse_kernel_elf();
 
         // Receive memory map before it's overwritten
         let memory_info = map::load_memory_map();
 
         // initalize paging system
-        unsafe {
-            paging::enable_nxe();
-            paging::enable_write_protection();
-        }
+        paging::enable_nxe();
+        paging::enable_write_protection();
 
         // Remap kernel and get page table
-        unsafe { paging::init(elf_metadata) };
+        paging::init(elf_metadata);
 
         // Map all physical memory to the higher half
         let a = PhysFrame::from_start_address(PhysAddr::zero()).unwrap();
@@ -69,16 +56,14 @@ pub unsafe fn init() -> crate::initrd::Info {
                 ))
                 .unwrap();
 
-                unsafe {
-                    page_map
-                        .map_to(
-                            PT_VADDR,
-                            page,
-                            frame,
-                            Flags::PRESENT | Flags::WRITABLE | Flags::NO_EXECUTE,
-                        )
-                        .flush(); // TODO: flush all at once
-                }
+                page_map
+                    .map_to(
+                        PT_VADDR,
+                        page,
+                        frame,
+                        Flags::PRESENT | Flags::WRITABLE | Flags::NO_EXECUTE,
+                    )
+                    .flush(); // TODO: flush all at once
             }
         }
 

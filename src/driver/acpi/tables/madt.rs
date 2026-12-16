@@ -1,7 +1,5 @@
 use alloc::vec::Vec;
 use core::mem;
-use core::ptr;
-use core::sync::atomic::AtomicU32;
 use x86_64::PhysAddr;
 
 use crate::memory;

@@ -120,33 +120,6 @@ pub fn read() -> u64 {
     u64::from_le_bytes(result)
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct KernelRng;
-impl rand_core::RngCore for KernelRng {
-    fn next_u32(&mut self) -> u32 {
-        self.next_u64() as u32
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        read()
-    }
-
-    fn fill_bytes(&mut self, buffer: &mut [u8]) {
-        for c in buffer.chunks_mut(8) {
-            let b = read().to_le_bytes();
-            c.copy_from_slice(&b[..c.len()]);
-        }
-    }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        self.fill_bytes(dest);
-        Ok(())
-    }
-}
-impl rand_core::CryptoRng for KernelRng {}
-
-pub const KRNG: KernelRng = KernelRng;
-
 /// Initial pool seeding
 pub fn init() {
     for _ in 0..(ENTROPY_POOL.len() * 5) {

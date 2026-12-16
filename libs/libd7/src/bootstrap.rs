@@ -120,17 +120,14 @@ mod receive {
 
         // Safety: the sender declares the types of the capabilities using the flags.
         // The order of these must match the bit order of the flags.
-        unsafe {
-            *STDIN.lock() = take(BootstrapCapabilities::STDIN).map(|c| Receiver::from_raw(c));
-            SHARED.call_once(|| Shared {
-                stdout: take(BootstrapCapabilities::STDOUT).map(|c| Sender::from_raw(c)),
-                stderr: take(BootstrapCapabilities::STDERR).map(|c| Sender::from_raw(c)),
-                this_process: take(BootstrapCapabilities::THIS_PROCESS)
-                    .map(|c| Process::from_raw(c)),
-                srv_dir: take(BootstrapCapabilities::SRVDIR)
-                    .map(|c| ServiceDirectoryLazyClient::new(Sender::from_raw(c))),
-            });
-        }
+        *STDIN.lock() = take(BootstrapCapabilities::STDIN).map(|c| Receiver::from_raw(c));
+        SHARED.call_once(|| Shared {
+            stdout: take(BootstrapCapabilities::STDOUT).map(|c| Sender::from_raw(c)),
+            stderr: take(BootstrapCapabilities::STDERR).map(|c| Sender::from_raw(c)),
+            this_process: take(BootstrapCapabilities::THIS_PROCESS).map(|c| Process::from_raw(c)),
+            srv_dir: take(BootstrapCapabilities::SRVDIR)
+                .map(|c| ServiceDirectoryLazyClient::new(Sender::from_raw(c))),
+        });
     }
 }
 

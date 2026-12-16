@@ -1,7 +1,8 @@
+#![allow(dead_code)]
+
 use core::mem;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU64, Ordering};
-use spin::Mutex;
 use volatile::Volatile;
 
 use crate::memory::prelude::{PhysAddr, VirtAddr};
@@ -86,7 +87,7 @@ impl Cursor {
     /// Next character, returns true on "overflow"
     pub fn next_col(&self) -> bool {
         let mut overflow = false;
-        self.update_position(|mut row, mut col| {
+        self.update_position(|row, mut col| {
             if col + 1 < SCREEN_WIDTH {
                 col += 1;
             } else {
@@ -131,7 +132,7 @@ impl Cursor {
         assert!(col < SCREEN_WIDTH);
 
         self.row_col
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |mut value| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
                 Some((value & 0xffff_ffff_0000_0000) | (col as u64))
             })
             .unwrap();
@@ -149,7 +150,7 @@ impl Cursor {
     where F: FnMut(usize, usize) -> (usize, usize) {
         let value = self
             .row_col
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |mut value| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
                 let (row, col) = ((value >> 32) as usize, (value & 0xffff_ffff) as usize);
                 let (new_row, new_col) = f(row, col);
                 assert!(new_row < SCREEN_HEIGHT);
@@ -274,7 +275,7 @@ impl Terminal<'static> {
 
     /// Get pointer to memory buffer
     fn get_buffer(&self) -> NonNull<Buffer> {
-        unsafe { NonNull::new(self.buffer.as_mut_ptr()).unwrap() }
+        NonNull::new(self.buffer.as_mut_ptr()).unwrap()
     }
 }
 

@@ -18,6 +18,7 @@ use core::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BSPInstant(u64);
 
+#[allow(dead_code)]
 impl BSPInstant {
     pub fn now() -> Self {
         assert!(is_bsp(), "BSPInstant is only usable from the BSP core");

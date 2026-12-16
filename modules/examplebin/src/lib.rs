@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 #[macro_use]
 extern crate libd7;
 
-use libd7::{net::tcp, syscall};
+use libd7::net::tcp;
 
 #[unsafe(no_mangle)]
 fn main() -> u64 {

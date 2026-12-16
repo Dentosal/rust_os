@@ -48,7 +48,7 @@ impl Allocation {
     }
 
     pub unsafe fn mapped_start(&self) -> VirtAddr {
-        unsafe { phys_to_virt(self.start) }
+        phys_to_virt(self.start)
     }
 
     pub unsafe fn from_mapped(start: *mut u8, layout: Layout) -> Self {

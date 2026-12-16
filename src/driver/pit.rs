@@ -1,8 +1,7 @@
 //! https://wiki.osdev.org/Programmable_Interval_Timer
 //! Only used for short-timed sleeps, e.g. for measuring
 //! TSC/HPET/APICTimer speed
-
-#![allow(unused_variables)]
+#![allow(dead_code)]
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};

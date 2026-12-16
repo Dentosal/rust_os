@@ -1,10 +1,10 @@
+#![allow(dead_code)]
+
 //! Symmetric multiprocessing synchronization
 
-use alloc::vec::Vec;
 use core::fmt;
-use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-use spin::Mutex;
-use x86_64::{PhysAddr, VirtAddr};
+use core::sync::atomic::{AtomicU64, Ordering};
+use x86_64::PhysAddr;
 
 use crate::driver::acpi;
 use crate::driver::ioapic;

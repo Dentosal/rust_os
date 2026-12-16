@@ -1,7 +1,5 @@
 pub mod elf_parser;
 
-use cpuio::Port;
-
 macro_rules! raw_ptr {
     (u8 $ptr:expr ; $offset:expr) => (
         *(($ptr as *const u8).offset($offset / 1))
@@ -53,7 +51,8 @@ macro_rules! int {
 
 macro_rules! bochs_magic_bp {
     () => {{
-        #![allow(unused_unsafe)]
+        // Callers may already be in an unsafe context
+        #[allow(unused_unsafe)]
         unsafe {
             ::core::arch::asm!("xchg bx, bx", options(nostack, nomem));
         };

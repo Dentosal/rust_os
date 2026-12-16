@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use x86_64::VirtAddr;
 
 use super::prelude::*;
@@ -37,6 +39,7 @@ impl Allocation {
         self.size_bytes() / PAGE_SIZE_BYTES
     }
 
+    #[allow(dead_code)]
     #[inline]
     pub fn page_starts(&self) -> impl Iterator<Item = VirtAddr> {
         (self.start.as_u64()..self.end.as_u64())

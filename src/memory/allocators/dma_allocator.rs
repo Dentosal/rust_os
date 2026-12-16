@@ -1,8 +1,7 @@
 //! DMA / VirtIO memory buffers (requiring "low" memory)
 
 use spin::Mutex;
-use x86_64::structures::paging as pg;
-use x86_64::{PhysAddr, VirtAddr};
+use x86_64::PhysAddr;
 
 use super::super::constants::{DMA_MEMORY_SIZE, DMA_MEMORY_START};
 
@@ -58,10 +57,6 @@ impl Allocator {
         }
 
         panic!("Out of DMA memory");
-    }
-
-    pub fn free(&mut self, _region: DMARegion) {
-        todo!()
     }
 }
 

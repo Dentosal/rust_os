@@ -3,7 +3,6 @@
 
 use libd7::ipc::Sender;
 
-#[macro_use]
 extern crate alloc;
 
 /// Service directory entry of the caller's own `Routing` sender.

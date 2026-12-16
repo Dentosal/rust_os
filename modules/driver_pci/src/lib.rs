@@ -12,26 +12,18 @@ extern crate libd7;
 
 use core::mem;
 
-use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::convert::TryInto;
 use core::slice;
 
 use hashbrown::HashMap;
 use serde::Deserialize;
 
-use libd7::{
-    VirtAddr, bootstrap,
-    d7abi::MemoryProtectionFlags,
-    ipc::{self, SendCap},
-    pinecone,
-    process::Process,
-    syscall,
-};
+use libd7::{VirtAddr, bootstrap, d7abi::MemoryProtectionFlags, ipc, syscall};
 
 #[derive(Debug, Deserialize)]
 struct ConfigDevice {
+    #[allow(dead_code)]
     shortname: Option<String>,
     name: String,
     driver: Option<ConfigDeviceDriver>,

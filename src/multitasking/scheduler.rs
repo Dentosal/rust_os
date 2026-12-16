@@ -1,13 +1,12 @@
 use alloc::string::String;
 use alloc::sync::Weak;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::AtomicBool;
 use hashbrown::HashMap;
 use spin::Mutex;
 use x86_64::{PhysAddr, VirtAddr};
 
 use crate::ipc::{Mailbox, TriggerEvent};
-use crate::memory;
 use crate::memory::phys::OutOfMemory;
 use crate::multitasking::ExplicitEventId;
 use crate::smp::sleep::ns_to_ticks;
@@ -28,8 +27,6 @@ const MIN_EXEC_TIME_NS: u64 = TIME_SLICE_NS / 10;
 #[derive(Debug)]
 #[must_use]
 pub enum ProcessSwitch {
-    /// Keep the same process
-    Continue,
     /// Go to idle state
     Idle,
     /// Switch to a different process
@@ -93,16 +90,6 @@ impl Scheduler {
 
     pub fn process_by_id_mut(&mut self, pid: ProcessId) -> Option<&mut Process> {
         self.processes.get_mut(&pid)
-    }
-
-    /// Returns process count
-    pub fn process_count(&self) -> u64 {
-        self.processes.len() as u64
-    }
-
-    /// Returns list of all process ids
-    pub fn process_ids(&self) -> Vec<ProcessId> {
-        self.processes.keys().copied().collect()
     }
 
     /// Creates a new process, and returns its pid
@@ -257,11 +244,6 @@ impl Scheduler {
         wakeup.map(|w| w.min(BSPInstant::now().add_ns(MIN_EXEC_TIME_NS)))
     }
 
-    /// Tries to resolve a WaitFor in the current context
-    pub fn try_resolve_waitfor(&self, waitfor: WaitFor) -> Result<ProcessId, WaitFor> {
-        waitfor.try_resolve_immediate(&self.queues, self.running.expect("No process running"))
-    }
-
     pub fn register_irq(
         &mut self, number: u8, sender: alloc::sync::Weak<spin::mutex::Mutex<Mailbox>>,
     ) {
@@ -291,23 +273,11 @@ impl Scheduler {
                 true
             });
         }
-
-        self.queues.on_irq(irq);
     }
 
     /// Relay events to queues
     pub fn on_explicit_event(&mut self, event_id: ExplicitEventId) {
         self.queues.on_explicit_event(event_id);
-    }
-
-    /// Full-screen view of the current scheduler status
-    pub fn debug_view_string(&self) -> String {
-        let mut lines = format!(
-            "## SCHEDULER OVERVIEW ##  Currently running {:?}\n",
-            self.running
-        );
-        lines.push_str(&self.queues.debug_view_string());
-        lines
     }
 }
 

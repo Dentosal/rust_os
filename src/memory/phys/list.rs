@@ -25,6 +25,7 @@ impl<T> AllocationSet<T> {
         type_: PhantomData,
     };
 
+    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.head.is_none()
     }

@@ -3,34 +3,22 @@
 #![no_std]
 #![deny(unused_must_use)]
 
-#[macro_use]
 extern crate alloc;
 
-#[macro_use]
 extern crate libd7;
 
 mod initrd;
 
-use alloc::string::String;
-use alloc::vec::Vec;
-use alloc::{borrow::ToOwned, boxed::Box};
-use hashbrown::{HashMap, HashSet};
-
-use serde::{Deserialize, Serialize};
+use alloc::boxed::Box;
 
 use libd7::{
-    PhysAddr, VirtAddr,
+    VirtAddr,
     bootstrap::BootstrapSend,
     capability::{Capability, RawCapability},
-    d7abi::{
-        ipc::protocol::{ProcessTerminated, init::InitBootstrap, service::*},
-        process::ProcessResult,
-    },
-    ipc::{self, Receiver, SendCap, Transfer, protocols::ServiceDirectoryServerBuilder},
-    pinecone,
-    process::{Process, ProcessId},
-    select,
-    syscall::{self, MemoryProtectionFlags, SyscallResult},
+    d7abi::ipc::protocol::init::InitBootstrap,
+    ipc::{Receiver, Transfer, protocols::ServiceDirectoryServerBuilder},
+    pinecone, select,
+    syscall::{self, MemoryProtectionFlags},
 };
 
 // HACK: hardcoded pages sizes, fix once mem_alloc is neater
@@ -55,7 +43,7 @@ fn main() -> ! {
         })
     };
 
-    let mut initrd_service = d7_init_api::InitRDServerBuilder {
+    let initrd_service = d7_init_api::InitRDServerBuilder {
         read: Box::new(|filename: &str| -> Option<(u64, RawCapability)> {
             let Some(data) = initrd.read(&filename) else {
                 log::warn!("Failed to read file {:?}", filename);
@@ -85,7 +73,7 @@ fn main() -> ! {
     }
     .start();
 
-    let mut srvdir_service = ServiceDirectoryServerBuilder {
+    let srvdir_service = ServiceDirectoryServerBuilder {
         lookup: Box::new(|_badge, name: &str, reply| {
             reply.reply(match name {
                 // Public, so that serviced can share it as the "init/initrd" port
@@ -114,7 +102,7 @@ fn main() -> ! {
         select! {
             one(srvdir_service.receiver()) => {
                 match srvdir_service.receiver().receive() {
-                    Ok((data, mut caps, badge)) => {
+                    Ok((data, caps, badge)) => {
                         srvdir_service.on_message(data, caps, badge);
                     },
                     Err(err) => {
@@ -124,7 +112,7 @@ fn main() -> ! {
             },
             one(initrd_service.receiver()) => {
                 match initrd_service.receiver().receive() {
-                    Ok((data, mut caps, badge)) => {
+                    Ok((data, caps, badge)) => {
                         initrd_service.on_message(data, caps, badge);
                     },
                     Err(err) => {

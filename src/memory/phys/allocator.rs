@@ -1,6 +1,6 @@
 //! Physical memory allocator
 
-use core::alloc::{AllocError, Allocator as AllocatorTrait, Layout};
+use core::alloc::{Allocator as AllocatorTrait, Layout};
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 use spin::Mutex;
@@ -66,11 +66,9 @@ pub unsafe fn init(areas: [Option<PhysMemoryRange>; MAX_OK_ENTRIES]) {
 }
 
 pub(super) fn undo_offset_ptr(p: *mut u8) -> *mut u8 {
-    unsafe {
-        (p as u64)
-            .checked_sub(constants::HIGHER_HALF_START.as_u64())
-            .expect("Inverse phys_to_virt not possible for this address") as *mut _
-    }
+    (p as u64)
+        .checked_sub(constants::HIGHER_HALF_START.as_u64())
+        .expect("Inverse phys_to_virt not possible for this address") as *mut _
 }
 
 fn undo_offset(nn: NonNull<[u8]>) -> NonNull<[u8]> {

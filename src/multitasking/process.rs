@@ -2,19 +2,16 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::alloc::Layout;
-use core::ptr;
-use core::ptr::copy_nonoverlapping;
 use d7abi::{MemoryProtectionFlags, SyscallErrorCode};
 use hashbrown::HashMap;
 use spin::Mutex;
-use x86_64::structures::idt::{InterruptStackFrameValue, PageFaultErrorCode};
 use x86_64::structures::paging::PageTableFlags as Flags;
 use x86_64::{PhysAddr, VirtAddr, align_down, align_up};
 
 pub use d7abi::process::{Error, ProcessId, ProcessResult};
 
 use crate::capability::{Capability, CapabilitySlot, MemoryPermissions, Object, Permissions};
-use crate::ipc::{Mailbox, Message};
+use crate::ipc::Mailbox;
 use crate::memory::constants::{PROCESS_DYNAMIC_MEMORY, PROCESS_DYNAMIC_MEMORY_END};
 use crate::memory::paging::{PAGE_MAP, PageMap};
 use crate::memory::phys::OutOfMemory;
@@ -22,22 +19,13 @@ use crate::memory::process_common_code as pcc;
 use crate::memory::{PROCESS_COMMON_CODE, PROCESS_STACK};
 use crate::memory::{phys, virt};
 use crate::memory::{phys_to_virt, prelude::*};
-use crate::util::elf_parser::{self, ELFHeader, ELFProgramHeader};
+use crate::util::elf_parser::{self};
 
 use super::ElfImage;
 
 #[derive(Debug, Clone)]
 pub struct ProcessMetadata {
     pub id: ProcessId,
-    pub status: Status,
-}
-
-#[derive(Debug, Clone)]
-pub enum Status {
-    /// The process is currently running
-    Running,
-    /// The process was terminated
-    Terminated(ProcessResult),
 }
 
 /// A (cheaply-)copyable subset of a process descriptor required for switching
@@ -104,10 +92,6 @@ impl Process {
         pid: ProcessId, args: &[String], elf: ElfImage,
     ) -> Result<Self, OutOfMemory> {
         unsafe { create_process(pid, args, elf) }
-    }
-
-    pub fn metadata(&self) -> ProcessMetadata {
-        self.metadata.clone()
     }
 
     pub fn id(&self) -> ProcessId {
@@ -526,52 +510,45 @@ unsafe fn create_process(
 
         // Populate the page table of the process
         let pm_addr = pt_frame.mapped_start();
-        let mut pm = unsafe {
-            PageMap::init(
-                pm_addr,
-                pt_frame.phys_start(),
-                pm_addr, // TODO: is this correct?
-            )
-        };
+        let mut pm = PageMap::init(
+            pm_addr,
+            pt_frame.phys_start(),
+            pm_addr, // TODO: is this correct?
+        );
         core::mem::forget(pt_frame); // Ownership moved to the page map
 
         // Map the required kernel structures into the process tables
-        unsafe {
-            // Descriptor tables
-            pm.map_to(
-                pm_addr,
-                Page::from_start_address(VirtAddr::new_unsafe(0x0)).unwrap(),
-                PhysFrame::from_start_address(PhysAddr::new(pcc::PROCESS_IDT_PHYS_ADDR)).unwrap(),
-                // FIXME: GDT.ACCESSED flag should mean that CPU will not attempt to write to this?
-                Flags::PRESENT | Flags::NO_EXECUTE | Flags::WRITABLE,
-            )
-            .ignore();
+        // Descriptor tables
+        pm.map_to(
+            pm_addr,
+            Page::from_start_address(VirtAddr::new_unsafe(0x0)).unwrap(),
+            PhysFrame::from_start_address(PhysAddr::new(pcc::PROCESS_IDT_PHYS_ADDR)).unwrap(),
+            // FIXME: GDT.ACCESSED flag should mean that CPU will not attempt to write to this?
+            Flags::PRESENT | Flags::NO_EXECUTE | Flags::WRITABLE,
+        )
+        .ignore();
 
-            // Common section for process switches
-            pm.map_to(
-                pm_addr,
-                Page::from_start_address(PROCESS_COMMON_CODE).unwrap(),
-                PhysFrame::from_start_address(PhysAddr::new(pcc::COMMON_ADDRESS_PHYS)).unwrap(),
-                Flags::PRESENT,
-            )
-            .ignore();
+        // Common section for process switches
+        pm.map_to(
+            pm_addr,
+            Page::from_start_address(PROCESS_COMMON_CODE).unwrap(),
+            PhysFrame::from_start_address(PhysAddr::new(pcc::COMMON_ADDRESS_PHYS)).unwrap(),
+            Flags::PRESENT,
+        )
+        .ignore();
 
-            // TODO: Rest of the structures? Are there any?
-        }
+        // TODO: Rest of the structures? Are there any?
 
         // Map process stack its own page table
         // No guard page is needed, as the page below the stack is read-only
         for i in 0..PROCESS_STACK_SIZE_PAGES {
-            unsafe {
-                pm.map_to(
-                    pm_addr,
-                    Page::from_start_address(PROCESS_STACK + i * PAGE_SIZE_BYTES).unwrap(),
-                    PhysFrame::from_start_address(stack.phys_start() + i * PAGE_SIZE_BYTES)
-                        .unwrap(),
-                    Flags::PRESENT | Flags::WRITABLE | Flags::NO_EXECUTE,
-                )
-                .ignore();
-            }
+            pm.map_to(
+                pm_addr,
+                Page::from_start_address(PROCESS_STACK + i * PAGE_SIZE_BYTES).unwrap(),
+                PhysFrame::from_start_address(stack.phys_start() + i * PAGE_SIZE_BYTES).unwrap(),
+                Flags::PRESENT | Flags::WRITABLE | Flags::NO_EXECUTE,
+            )
+            .ignore();
         }
 
         // Map the executable image to its own page table
@@ -593,15 +570,13 @@ unsafe fn create_process(
             for (i, frame) in frames.into_iter().enumerate() {
                 // TODO: assumes that frames are page-sized
                 let page = Page::from_start_address(start + PAGE_SIZE_BYTES * (i as u64)).unwrap();
-                unsafe {
-                    pm.map_to(
-                        pm_addr,
-                        page,
-                        PhysFrame::from_start_address(frame.phys_start()).unwrap(),
-                        flags,
-                    )
-                    .ignore();
-                }
+                pm.map_to(
+                    pm_addr,
+                    page,
+                    PhysFrame::from_start_address(frame.phys_start()).unwrap(),
+                    flags,
+                )
+                .ignore();
             }
         }
 
@@ -623,10 +598,7 @@ unsafe fn create_process(
             memory_mappings: HashMap::new(),
             repeat_syscall: false,
             _elf_image: elf,
-            metadata: ProcessMetadata {
-                id: pid,
-                status: Status::Running,
-            },
+            metadata: ProcessMetadata { id: pid },
         })
     }
 }

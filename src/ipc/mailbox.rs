@@ -18,6 +18,7 @@ impl Mailbox {
         }
     }
 
+    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.queue.is_empty()
     }
@@ -41,6 +42,7 @@ impl Mailbox {
             .map_err(|()| QueueFull)
     }
 
+    #[allow(dead_code)]
     #[must_use]
     pub fn pop_or_event(&mut self) -> Result<Message, ExplicitEventId> {
         self.queue.pop_or_event()

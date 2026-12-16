@@ -139,7 +139,7 @@ impl fatfs::Seek for DiskCursor {
                 self.set_position(i as usize);
                 Ok(i)
             },
-            fatfs::SeekFrom::End(i) => {
+            fatfs::SeekFrom::End(_i) => {
                 todo!("Seek from end")
             },
             fatfs::SeekFrom::Current(i) => {

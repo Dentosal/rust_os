@@ -11,10 +11,7 @@ pub use d7abi::{MemoryProtectionFlags, SyscallErrorCode};
 
 use super::{
     capability::{Capability, RawCapability},
-    ipc::{
-        MAX_BYTES_PER_SEND, MAX_CAPABILITIES_PER_SELECT, MAX_CAPABILITIES_PER_SEND, Receiver,
-        SendCap, SendError, Sender,
-    },
+    ipc::{MAX_BYTES_PER_SEND, MAX_CAPABILITIES_PER_SEND, Receiver, SendCap, SendError, Sender},
     process::Process,
 };
 

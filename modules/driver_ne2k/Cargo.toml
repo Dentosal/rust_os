@@ -16,6 +16,7 @@ panic = "abort"
 
 [dependencies]
 log = "0.4"
+d7_daemon_net_api = { path = "../daemon_net_api" }
 spin = "0.9"
 bitflags = "2"
 
@@ -30,6 +31,11 @@ features = ["nightly", "inline-more", "serde"]
 version = "1.0"
 default-features = false
 features = ["alloc", "derive"]
+
+[dependencies.serde_json]
+version = "1.0"
+default-features = false
+features = ["alloc"]
 
 [dependencies.libd7]
 version = "*"

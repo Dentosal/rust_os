@@ -1,7 +1,8 @@
 # Base config to be included
 plugin_ctrl: unmapped=1, biosdev=1, speaker=0, extfpuirq=1, parallel=1, serial=1, iodebug=1, ne2k=1
 config_interface: textconfig
-display_library: x
+# display_library: x
+display_library: sdl2
 memory: host=2048, guest=4096
 boot: disk
 floppy_bootsig_check: disabled=0
@@ -19,7 +20,7 @@ pci: enabled=1, chipset=i440fx, slot1=ne2k
 vga: extension=vbe, update_freq=5, realtime=1
 cpu: count=1:4:1, ips=4000000, model=corei7_haswell_4770, reset_on_triple_fault=0, cpuid_limit_winnt=0, ignore_bad_msrs=1, mwait_is_nop=0
 print_timestamps: enabled=0
-debugger_log: -
+debugger: -
 magic_break: enabled=1
 port_e9_hack: enabled=1
 private_colormap: enabled=0

@@ -9,6 +9,11 @@ use libd7::net::d7net::MacAddr;
 
 const TX_BUFFER_COUNT: usize = 4;
 
+/// Maximum Ethernet frame size, without the CRC
+pub const PACKET_SIZE_MAX: usize = 1514;
+/// Minimum Ethernet frame size, without the CRC. Smaller packets are zero-padded.
+const PACKET_SIZE_MIN: usize = 60;
+
 mod reg {
     pub mod page0 {
         pub const CMD: u16 = 0; // Command
@@ -271,7 +276,24 @@ impl Ne2k {
     }
 
     pub fn send(&mut self, packet: &[u8]) {
-        let txbuffer = 0x40;
+        assert!(packet.len() <= PACKET_SIZE_MAX, "ne2k: packet too large");
+        assert!(PACKET_SIZE_MAX <= (TX_PAGES as usize) * (MEM_PAGE_SIZE_BYTES as usize));
+
+        // Pad short packets, as the chip doesn't do that
+        let padded;
+        let packet = if packet.len() < PACKET_SIZE_MIN {
+            padded = {
+                let mut p = packet.to_vec();
+                p.resize(PACKET_SIZE_MIN, 0);
+                p
+            };
+            &padded[..]
+        } else {
+            packet
+        };
+
+        // Must not overlap with the receive ring buffer
+        let txbuffer = TX_START;
 
         unsafe {
             let base = self.io_base;
@@ -287,10 +309,6 @@ impl Ne2k {
 
             port(reg::page0::CMD).write(cmd(0, CmdFunc::RemoteWrite, false, true));
 
-            println!("write {}", packet.len());
-
-            // TODO: buffer bound check
-
             let mut data_port = UnsafePort::<u16>::new(base + reg::page0::REMOTE_DMA);
             for slice in packet.chunks(2) {
                 data_port.write(u16::from_le_bytes([
@@ -299,13 +317,7 @@ impl Ne2k {
                 ]));
             }
 
-            println!("Polling status");
-            loop {
-                if self.read_isr().contains(IntStatus::REMOTE_DMA_COMPLETE) {
-                    break;
-                }
-            }
-            println!("Polling status done");
+            while !self.read_isr().contains(IntStatus::REMOTE_DMA_COMPLETE) {}
 
             // Page number
             port(reg::page0::W_TPSR).write(txbuffer);
@@ -316,13 +328,7 @@ impl Ne2k {
 
             port(reg::page0::CMD).write(cmd(0, CmdFunc::NoDMA, true, true));
 
-            println!("Polling status");
-            loop {
-                if self.read_isr().contains(IntStatus::TX_OK) {
-                    break;
-                }
-            }
-            println!("Polling status done");
+            while !self.read_isr().contains(IntStatus::TX_OK) {}
             self.clear_isr(IntStatus::REMOTE_DMA_COMPLETE | IntStatus::TX_OK);
         }
     }

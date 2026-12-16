@@ -1,5 +1,9 @@
 # Notes
 
+````
+git clone https://github.com/bochs-emu/Bochs
+```
+
 Hypothesis: Slow startup is caused by bochs malloc+memcpy'ing large flat disk image to memory
 
 # Per OS installation
@@ -20,6 +24,7 @@ In `Makefile` add `-lpcap` to `LIBS`
             --enable-x86-64 \
             --enable-vmx \
             --enable-avx \
+            --enable-evex \
             --enable-pci \
             --enable-show-ips \
             --enable-debugger \

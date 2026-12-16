@@ -3,6 +3,6 @@ log: -
 logprefix: %t%e%d
 debug: action=ignore
 info: action=report
-error: action=ask, XGUI=report, ne2k0=report
+error: action=ask, ne2k0=report
 panic: action=ask
 #include ./dbgenv_config/bochs_net

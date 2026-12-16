@@ -38,6 +38,58 @@ impl_integer!(i32);
 impl_integer!(i64);
 impl_integer!(i128);
 
+/// Arrays have a fixed length, so it's not encoded: the items are packed in order,
+/// like a tuple of `S` items.
+impl<A, T: RpcTransferFormat<A>, const S: usize> RpcTransferFormat<A> for [T; S] {
+    fn pack<D: PushData, X: PushAuxiliary<A>>(
+        self, data: &mut D, auxiliary: &mut X,
+    ) -> Result<(), PackError<Self>> {
+        let start = Mark::new(data, auxiliary);
+        let mut items = self.into_iter();
+        let mut packed: usize = 0;
+        while let Some(item) = items.next() {
+            if let Err(err) = item.pack(data, auxiliary) {
+                // Unpack the items packed before this one
+                let mut restored = restore(start, data, auxiliary, |d, x, c| {
+                    let mut restored = Vec::with_capacity(S);
+                    for _ in 0..packed {
+                        restored.push(T::unpack(d, x, c)?);
+                    }
+                    Ok(restored)
+                });
+                return Err(err.map(|item| {
+                    restored.push(item);
+                    restored.extend(items);
+                    vec_into_array(restored)
+                }));
+            }
+            packed += 1;
+        }
+        Ok(())
+    }
+
+    fn unpack<D: PullData, X: PullAuxiliary<A>>(
+        data: &mut D, auxiliary: &mut X, config: &UnpackConfig,
+    ) -> Result<Self, UnpackError> {
+        // No allocation limit check: the size is fixed by the receiver's type,
+        // not by the message, and the result needs this much space anyway
+        let mut items = Vec::with_capacity(S);
+        for _ in 0..S {
+            items.push(T::unpack(data, auxiliary, config)?);
+        }
+        Ok(vec_into_array(items))
+    }
+}
+
+/// # Panics
+/// If `items.len() != S`
+fn vec_into_array<T, const S: usize>(items: Vec<T>) -> [T; S] {
+    match items.try_into() {
+        Ok(array) => array,
+        Err(items) => panic!("Expected {} items, got {}", S, items.len()),
+    }
+}
+
 /// Length prefix of a sequence. Writes nothing on failure.
 fn pack_len<A, D: PushData, X: PushAuxiliary<A>>(
     len: usize, data: &mut D, auxiliary: &mut X,
@@ -151,6 +203,38 @@ impl<A> RpcTransferFormat<A> for String {
         let mut bytes = alloc::vec![0u8; len];
         data.pull(&mut bytes)?;
         String::from_utf8(bytes).map_err(|_| UnpackError::InvalidUtf8)
+    }
+}
+
+/// Encoded like a derived enum: a `u32` variant index (`None` = 0, `Some` = 1),
+/// then the value if any.
+impl<A, T: RpcTransferFormat<A>> RpcTransferFormat<A> for Option<T> {
+    fn pack<D: PushData, X: PushAuxiliary<A>>(
+        self, data: &mut D, auxiliary: &mut X,
+    ) -> Result<(), PackError<Self>> {
+        let Some(value) = self else {
+            return RpcTransferFormat::<A>::pack(0u32, data, auxiliary)
+                .map_err(|err| PackError::new(err.kind, None));
+        };
+        let start = Mark::new(data, auxiliary);
+        if let Err(err) = RpcTransferFormat::<A>::pack(1u32, data, auxiliary) {
+            return Err(PackError::new(err.kind, Some(value)));
+        }
+        value.pack(data, auxiliary).map_err(|err| {
+            // The index wrote no auxiliary items, so this drops nothing
+            rewind(start, data, auxiliary);
+            err.map(Some)
+        })
+    }
+
+    fn unpack<D: PullData, X: PullAuxiliary<A>>(
+        data: &mut D, auxiliary: &mut X, config: &UnpackConfig,
+    ) -> Result<Self, UnpackError> {
+        match <u32 as RpcTransferFormat<A>>::unpack(data, auxiliary, config)? {
+            0 => Ok(None),
+            1 => Ok(Some(T::unpack(data, auxiliary, config)?)),
+            _ => Err(UnpackError::InvalidVariant),
+        }
     }
 }
 

@@ -1,7 +1,8 @@
 use core::alloc::{AllocError, Allocator, GlobalAlloc, Layout};
+use core::mem;
 use core::ptr::NonNull;
 
-use crate::syscall::{cap_delete, mem_alloc, mem_map};
+use crate::syscall::{mem_alloc, mem_map};
 
 use d7abi::MemoryProtectionFlags;
 use d7abi::PROCESS_DYNAMIC_MEMORY;
@@ -96,8 +97,11 @@ unsafe impl<'a> Allocator for Locked<BlockAllocator> {
                 )
             };
             if mapped.is_err() {
-                let _ = cap_delete(memory);
+                drop(memory);
                 return Err(AllocError);
+            } else {
+                // leak it so that it never get deallocated
+                mem::forget(memory);
             }
             // The heap is never freed. The capability must be kept, as deleting
             // it would unmap the memory, so it's intentionally never used again.

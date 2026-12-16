@@ -18,7 +18,7 @@ use super::Allocation;
 
 fn _to_allocation(physptr: NonNull<[u8]>, layout: Layout) -> Allocation {
     let start_raw = physptr.cast::<u8>().as_ptr() as u64;
-    log::debug!("allocate {:x} {:?}", start_raw, layout);
+    log::trace!("allocate {:x} {:?}", start_raw, layout);
     Allocation {
         start: PhysAddr::new(start_raw),
         layout,

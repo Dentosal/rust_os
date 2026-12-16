@@ -11,6 +11,7 @@ extern crate libd7;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
 
+use libd7::env;
 use libd7::net::d7net::MacAddr;
 use libd7::{ipc, process::ProcessId, select, syscall};
 
@@ -21,47 +22,41 @@ mod rtl8139;
 fn main() -> ! {
     syscall::debug_print("RTL8139 driver starting");
 
-    // Make sure this is the only NIC driver running
-    libd7::service::register("exclude/nic", false);
+    // Get device info from arguments. This should really be passed in more elegantly.
+    let device_info_json = env::args().next().unwrap();
 
-    // Get device info
-    let pci_device: Option<d7pci::Device> = ipc::request("pci/device", &"rtl8139").unwrap();
-    let pci_device = pci_device.expect("PCI device resolution failed unexpectedly");
+    let pci_device: d7pci::Device = serde_json::from_str(&device_info_json).unwrap();
 
     // Initialize the driver
     let mut device = unsafe { rtl8139::RTL8139::new(pci_device) };
 
     // Subscribe to hardware events
     // TODO: dynamic IRQ detection (in kernel?)
-    let irq = ipc::UnreliableSubscription::<()>::exact(&"irq/11").unwrap();
-    // let irq = ipc::UnreliableSubscription::<()>::exact(&"irq/17").unwrap();
-    // let irq = ipc::UnreliableSubscription::<u64>::exact(&format!("irq/{}", device.irq)).unwrap();
+    // TODO: device.irq vs 11 vs 17?
+    let irq = syscall::irq_subscribe(11).unwrap();
 
     // Subscribe to client requests
-    let get_mac: ipc::Server<(), MacAddr> = ipc::Server::exact("nic/rtl8139/mac").unwrap();
-    let send = ipc::UnreliableSubscription::<Vec<u8>>::exact("nic/send").unwrap();
-
-    // Inform serviced that we are running.
-    libd7::service::register("driver_rtl8139", false);
+    // let get_mac: ipc::Server<(), MacAddr> = ipc::Server::exact("nic/rtl8139/mac").unwrap();
+    // let send = ipc::UnreliableSubscription::<Vec<u8>>::exact("nic/send").unwrap();
 
     log::debug!("rtl Ready");
 
     loop {
         select! {
             one(irq) => {
-                let _: () = irq.receive().unwrap();
                 log::debug!("rtl: IRQ NOTIFY");
                 let received_packets = device.notify_irq();
                 for packet in received_packets {
-                    ipc::deliver("netd/received", &packet).unwrap();
+                    // ipc::deliver("netd/received", &packet).unwrap();
+                    todo!("recv");
                 }
-            },
-            one(get_mac) => get_mac.handle(|()| Ok(device.mac_addr())).unwrap(),
-            one(send) => {
-                let packet: Vec<u8> = send.receive().unwrap();
-                log::debug!("rtl: SEND PKT");
-                device.send(&packet);
             }
+            // one(get_mac) => get_mac.handle(|()| Ok(device.mac_addr())).unwrap(),
+            // one(send) => {
+            //     let packet: Vec<u8> = send.receive().unwrap();
+            //     log::debug!("rtl: SEND PKT");
+            //     device.send(&packet);
+            // }
         }
     }
 }

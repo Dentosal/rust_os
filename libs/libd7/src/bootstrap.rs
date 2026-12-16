@@ -10,9 +10,9 @@
 use alloc::vec::Vec;
 
 use crate::{
-    capability::{Capability, RawCapability},
-    ipc::{SendCapability, Sender},
-    syscall::{self, SyscallResult},
+    ipc::{Receiver, SendCap, SendError, Sender, Transfer},
+    process::Process,
+    syscall,
 };
 
 bitflags::bitflags! {
@@ -40,8 +40,8 @@ mod receive {
 
     use super::BootstrapCapabilities;
     use crate::{
-        capability::Capability,
-        ipc::{Receiver, Sender},
+        capability::RawCapability,
+        ipc::{Receiver, Sender, protocols::ServiceDirectoryLazyClient},
         process::Process,
     };
 
@@ -50,7 +50,7 @@ mod receive {
         stdout: Option<Sender>,
         stderr: Option<Sender>,
         this_process: Option<Process>,
-        srv_dir: Option<Sender>,
+        srv_dir: Option<ServiceDirectoryLazyClient>,
     }
 
     /// Set once by `bootstrap`, before `main` runs
@@ -65,7 +65,7 @@ mod receive {
     }
 
     /// Service directory, if given by the parent process
-    pub fn srv_dir() -> Option<&'static Sender> {
+    pub fn srv_dir() -> Option<&'static ServiceDirectoryLazyClient> {
         shared().srv_dir.as_ref()
     }
 
@@ -92,7 +92,7 @@ mod receive {
     /// Receive and store the bootstrap message. Called from `_start` before `main`.
     pub(crate) fn bootstrap() {
         let bootstrap_channel = unsafe { Receiver::from_cap_slot(0) };
-        let (data, caps) = bootstrap_channel
+        let (data, caps, _) = bootstrap_channel
             .receive()
             .expect("Failed to read bootstrap channel message");
 
@@ -112,22 +112,23 @@ mod receive {
         );
 
         let mut caps = caps.into_iter();
-        let mut take = |flag: BootstrapCapabilities| -> Option<u32> {
+        let mut take = |flag: BootstrapCapabilities| -> Option<RawCapability> {
             flags
                 .contains(flag)
-                .then(|| caps.next().expect("count checked above").cap_slot())
+                .then(|| caps.next().expect("count checked above"))
         };
 
         // Safety: the sender declares the types of the capabilities using the flags.
         // The order of these must match the bit order of the flags.
         unsafe {
-            *STDIN.lock() = take(BootstrapCapabilities::STDIN).map(|s| Receiver::from_cap_slot(s));
+            *STDIN.lock() = take(BootstrapCapabilities::STDIN).map(|c| Receiver::from_raw(c));
             SHARED.call_once(|| Shared {
-                stdout: take(BootstrapCapabilities::STDOUT).map(|s| Sender::from_cap_slot(s)),
-                stderr: take(BootstrapCapabilities::STDERR).map(|s| Sender::from_cap_slot(s)),
+                stdout: take(BootstrapCapabilities::STDOUT).map(|c| Sender::from_raw(c)),
+                stderr: take(BootstrapCapabilities::STDERR).map(|c| Sender::from_raw(c)),
                 this_process: take(BootstrapCapabilities::THIS_PROCESS)
-                    .map(|s| Process::from_cap_slot(s)),
-                srv_dir: take(BootstrapCapabilities::SRVDIR).map(|s| Sender::from_cap_slot(s)),
+                    .map(|c| Process::from_raw(c)),
+                srv_dir: take(BootstrapCapabilities::SRVDIR)
+                    .map(|c| ServiceDirectoryLazyClient::new(Sender::from_raw(c))),
             });
         }
     }
@@ -137,66 +138,37 @@ mod receive {
 /// Each capability is either moved or copied to the new process.
 #[derive(Default)]
 pub struct BootstrapSend<'a> {
-    pub stdin: Option<(SendCapability, &'a crate::ipc::Receiver)>,
-    pub stdout: Option<(SendCapability, &'a Sender)>,
-    pub stderr: Option<(SendCapability, &'a Sender)>,
-    pub this_process: Option<(SendCapability, &'a crate::process::Process)>,
-    pub srv_dir: Option<(SendCapability, &'a Sender)>,
+    pub stdin: Option<Transfer<'a, Receiver>>,
+    pub stdout: Option<Transfer<'a, Sender>>,
+    pub stderr: Option<Transfer<'a, Sender>>,
+    pub this_process: Option<Transfer<'a, Process>>,
+    pub srv_dir: Option<Transfer<'a, Sender>>,
 }
 
-impl BootstrapSend<'_> {
+impl<'a> BootstrapSend<'a> {
     /// Send the bootstrap message to a new process.
     /// `channel` is the bootstrap channel sender returned by [`syscall::exec`].
-    pub fn send(self, channel: &Sender) -> SyscallResult<()> {
-        fn entry<C: Capability>(
-            flags: &mut BootstrapCapabilities, caps: &mut Vec<(SendCapability, RawCapability)>,
-            flag: BootstrapCapabilities, item: Option<(SendCapability, &C)>,
-        ) {
-            if let Some((mode, cap)) = item {
-                flags.insert(flag);
-                // Safety: a temporary alias of a valid capability, only used for sending
-                caps.push((mode, unsafe {
-                    RawCapability::from_cap_slot(cap.cap_slot())
-                }));
-            }
-        }
-
+    /// On failure, the capabilities that were to be moved are returned in the error.
+    pub fn send(self, channel: &Sender) -> Result<(), SendError> {
         let mut flags = BootstrapCapabilities::empty();
-        let mut caps = Vec::new();
-        // Must be in the bit order of the flags
-        entry(
-            &mut flags,
-            &mut caps,
-            BootstrapCapabilities::STDIN,
-            self.stdin,
-        );
-        entry(
-            &mut flags,
-            &mut caps,
-            BootstrapCapabilities::STDOUT,
-            self.stdout,
-        );
-        entry(
-            &mut flags,
-            &mut caps,
-            BootstrapCapabilities::STDERR,
-            self.stderr,
-        );
-        entry(
-            &mut flags,
-            &mut caps,
-            BootstrapCapabilities::THIS_PROCESS,
-            self.this_process,
-        );
-        entry(
-            &mut flags,
-            &mut caps,
-            BootstrapCapabilities::SRVDIR,
-            self.srv_dir,
-        );
+        let mut caps: Vec<SendCap<'a>> = Vec::new();
+        let mut entry = |flag, item: Option<SendCap<'a>>| {
+            if let Some(cap) = item {
+                flags.insert(flag);
+                caps.push(cap);
+            }
+        };
 
-        let refs: Vec<(SendCapability, &RawCapability)> =
-            caps.iter().map(|(mode, cap)| (*mode, cap)).collect();
-        syscall::ipc_send(channel, &flags.bits().to_le_bytes(), &refs, true)
+        // Must be in the bit order of the flags
+        entry(BootstrapCapabilities::STDIN, self.stdin.map(Into::into));
+        entry(BootstrapCapabilities::STDOUT, self.stdout.map(Into::into));
+        entry(BootstrapCapabilities::STDERR, self.stderr.map(Into::into));
+        entry(
+            BootstrapCapabilities::THIS_PROCESS,
+            self.this_process.map(Into::into),
+        );
+        entry(BootstrapCapabilities::SRVDIR, self.srv_dir.map(Into::into));
+
+        syscall::ipc_send(channel, &flags.bits().to_le_bytes(), caps, true)
     }
 }

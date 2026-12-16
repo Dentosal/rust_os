@@ -57,7 +57,10 @@ pub fn restore<A, D: PushData, X: PushAuxiliary<A>, R>(
     let mut data_src: &[u8] = &data.as_slice()[mark.data..];
     let value = match f(&mut data_src, &mut aux_src, &RESTORE_CONFIG) {
         Ok(value) => value,
-        Err(err) => panic!("Restoring a failed pack: unpack failed ({:?}): pack and unpack disagree", err),
+        Err(err) => panic!(
+            "Restoring a failed pack: unpack failed ({:?}): pack and unpack disagree",
+            err
+        ),
     };
     assert!(
         data_src.is_empty() && aux_src.len() == 0,

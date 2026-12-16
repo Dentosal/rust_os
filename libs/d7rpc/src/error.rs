@@ -49,6 +49,8 @@ pub enum UnpackError {
     AuxiliaryEmpty,
     AllocationLimit,
     InvalidUtf8,
+    /// Input not fully consumed an operation that's supposed to do so
+    TrailingData,
     /// Enum variant index out of range
     InvalidVariant,
 }

@@ -7,13 +7,13 @@ use alloc::vec::Vec;
 use core::convert::{TryFrom, TryInto};
 use core::time::Duration;
 use core::{fmt, mem, ptr};
-use d7abi::ipc::{MAX_BYTES_PER_SEND, MAX_CAPABILITIES_PER_SEND};
+use d7abi::ipc::{MAX_BYTES_PER_SEND, MAX_CAPABILITIES_PER_SELECT, MAX_CAPABILITIES_PER_SEND};
 use hashbrown::HashSet;
 use spin::Mutex;
 use x86_64::structures::paging::PageTableFlags as Flags;
 use x86_64::{PhysAddr, VirtAddr};
 
-use d7abi::SyscallErrorCode as ErrorCode;
+use d7abi::{MintPermissions, SyscallErrorCode as ErrorCode};
 
 use crate::capability::{Capability, CapabilitySlot, Object, Permissions, ProcessPermissions};
 use crate::ipc::{self, Mailbox};
@@ -36,12 +36,12 @@ mod PROCESS_OUTPUT {
 #[must_use]
 pub enum SyscallResult {
     /// Return a value to caller
-    Continue(Result<u64, u64>),
+    Continue(Result<(u64, u64, u64), u64>),
     /// Switch to another process immediately.
     /// Returns a value to the caller as well.
     /// The second argument describes scheduling
     /// conditions for the calling process.
-    Switch(Result<u64, u64>, WaitFor),
+    Switch(Result<(u64, u64, u64), u64>, WaitFor),
     /// Switch to another process immediately.
     /// Returns a value to the caller as well.
     /// The second argument describes scheduling
@@ -51,7 +51,7 @@ pub enum SyscallResult {
     Terminate(process::ProcessResult),
 }
 
-fn _fmt_return_code(r: Result<u64, u64>, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+fn _fmt_return_code(r: Result<(u64, u64, u64), u64>, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match r {
         Err(ec) => match ErrorCode::try_from(ec) {
             Ok(ec) => write!(f, "Err({:?})", ec),
@@ -141,10 +141,10 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 };
 
                 let Object::Process { id, .. } = cap.object else {
-                    return SyscallResult::Continue(Err(ErrorCode::ipc_incorrect_cap.into()));
+                    return SyscallResult::Continue(Err(ErrorCode::cap_type_unsupported.into()));
                 };
 
-                SyscallResult::Continue(Ok(id.as_u64()))
+                SyscallResult::Continue(Ok((id.as_u64(), 0, 0)))
             },
             SC::debug_print => {
                 let (str_len, str_ptr, _, _, _, _) = rsc.args;
@@ -165,7 +165,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
 
                 PROCESS_OUTPUT::print(pid, string);
 
-                SyscallResult::Continue(Ok(0))
+                SyscallResult::Continue(Ok((0, 0, 0)))
             },
             SC::exec => {
                 let (image_len, image_ptr, args_size, args_ptr, _, _) = rsc.args;
@@ -222,21 +222,19 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     ));
                 };
 
-                let cap_slot_start = process.next_capability_id;
-
                 // Attach process control capability to creator process
-                process
-                    .capabilities
-                    .insert(process.next_capability_id, Capability {
-                        permissions: Permissions::all(),
-                        object: Object::Process {
-                            id: pid,
-                            permissions: ProcessPermissions::all(),
-                        },
-                    });
+                let cap_slot_control = process.next_capability_id;
+                process.capabilities.insert(cap_slot_control, Capability {
+                    permissions: Permissions::all(),
+                    object: Object::Process {
+                        id: pid,
+                        permissions: ProcessPermissions::all(),
+                    },
+                });
                 process.next_capability_id = process.next_capability_id.strict_add(1);
 
-                // Attach bootstrap channel capability to creator process
+                // Return bootstrap channel capability to creator process
+                let cap_slot_bootstrap = process.next_capability_id;
                 let Object::Receiver(ref rx) = sched
                     .process_by_id(pid)
                     .unwrap()
@@ -247,25 +245,26 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 else {
                     panic!("Unexpected bootstrap channel object type");
                 };
-                let sender = Object::Sender(Arc::downgrade(&rx));
-                process
-                    .capabilities
-                    .insert(process.next_capability_id, Capability {
-                        permissions: Permissions::all(),
-                        object: sender,
-                    });
+                let sender = Object::Sender {
+                    target: Arc::downgrade(&rx),
+                    badge: 0,
+                };
+                process.capabilities.insert(cap_slot_bootstrap, Capability {
+                    permissions: Permissions::all(),
+                    object: sender,
+                });
                 process.next_capability_id = process.next_capability_id.strict_add(1);
 
-                SyscallResult::Continue(Ok(cap_slot_start as u64))
+                SyscallResult::Continue(Ok((cap_slot_control as u64, cap_slot_bootstrap as u64, 0)))
             },
             SC::random => {
                 let (entropy, _, _, _, _, _) = rsc.args;
                 crate::random::insert_entropy(entropy);
-                SyscallResult::Switch(Ok(crate::random::read()), WaitFor::None)
+                SyscallResult::Switch(Ok((crate::random::read(), 0, 0)), WaitFor::None)
             },
             SC::sched_yield => {
                 let (_, _, _, _, _, _) = rsc.args;
-                SyscallResult::Switch(Ok(0), WaitFor::None)
+                SyscallResult::Switch(Ok((0, 0, 0)), WaitFor::None)
             },
             SC::sched_sleep_ns => {
                 let (time_ns, _, _, _, _, _) = rsc.args;
@@ -276,7 +275,10 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     time_ns / 1_000_000
                 );
                 if crate::smp::is_bsp() {
-                    SyscallResult::Switch(Ok(0), WaitFor::Time(BSPInstant::now().add_ns(time_ns)))
+                    SyscallResult::Switch(
+                        Ok((0, 0, 0)),
+                        WaitFor::Time(BSPInstant::now().add_ns(time_ns)),
+                    )
                 } else {
                     todo!(); // If core != BSP, push into a set-to-sleep queue
                 }
@@ -290,8 +292,10 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
                 };
 
+                log::debug!("[pid={:2}] cap_delete slot={}", pid, cap_slot);
+
                 match process.remove_capability(cap_slot) {
-                    Some(_) => SyscallResult::Continue(Ok(0)),
+                    Some(_) => SyscallResult::Continue(Ok((0, 0, 0))),
                     None => SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into())),
                 }
             },
@@ -307,10 +311,16 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                         object: Object::Receiver(mailbox),
                     });
                 process.next_capability_id = process.next_capability_id.strict_add(1);
-                SyscallResult::Continue(Ok(cap_id_start as u64))
+                SyscallResult::Continue(Ok((cap_id_start as u64, 0, 0)))
             },
             SC::ipc_mint => {
-                let (cap_slot, badge, _, _, _, _) = rsc.args;
+                let (cap_slot, badge, permissions, _, _, _) = rsc.args;
+
+                let Ok(permissions) = MintPermissions::try_from(permissions) else {
+                    return SyscallResult::Continue(Err(
+                        ErrorCode::cap_permissions_unsupported.into()
+                    ));
+                };
 
                 let Ok(cap_slot) = CapabilitySlot::try_from(cap_slot) else {
                     return SyscallResult::Continue(Err(ErrorCode::cap_slot_invalid.into()));
@@ -321,7 +331,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 };
 
                 let Object::Receiver(ref rx) = cap.object else {
-                    return SyscallResult::Continue(Err(ErrorCode::ipc_incorrect_cap.into()));
+                    return SyscallResult::Continue(Err(ErrorCode::cap_type_unsupported.into()));
                 };
 
                 let weak_mailbox = Arc::downgrade(rx);
@@ -330,14 +340,19 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 process
                     .capabilities
                     .insert(process.next_capability_id, Capability {
-                        permissions: Permissions::all(),
+                        permissions: match permissions {
+                            MintPermissions::All => Permissions::all(),
+                            MintPermissions::Transfer => Permissions::TRANSFER,
+                            MintPermissions::TransferOnce => Permissions::TRANSFER_ONCE,
+                            MintPermissions::None => Permissions::empty(),
+                        },
                         object: Object::Sender {
                             target: weak_mailbox,
                             badge,
                         },
                     });
                 process.next_capability_id = process.next_capability_id.strict_add(1);
-                SyscallResult::Continue(Ok(cap_id_start as u64))
+                SyscallResult::Continue(Ok((cap_id_start as u64, 0, 0)))
             },
             SC::ipc_send => {
                 let (dst_cap_slot, flags_and_lengths, data_ptr, send_caps_ptr, _, _) = rsc.args;
@@ -350,8 +365,12 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
                 };
 
-                let Object::Sender(ref tx) = dst_cap.object else {
-                    return SyscallResult::Continue(Err(ErrorCode::ipc_incorrect_cap.into()));
+                let Object::Sender {
+                    target: ref tx,
+                    badge,
+                } = dst_cap.object
+                else {
+                    return SyscallResult::Continue(Err(ErrorCode::cap_type_unsupported.into()));
                 };
 
                 let blocking = (flags_and_lengths >> 63) != 0;
@@ -419,11 +438,14 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     let Some(cap) = process.capabilities.get(&slot) else {
                         return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
                     };
-                    let mut required = Permissions::TRANSFER;
-                    if is_copy {
-                        required |= Permissions::DUPLICATE;
-                    }
-                    if !cap.permissions.contains(required) {
+                    if (is_copy && !cap.permissions.contains(Permissions::DUPLICATE))
+                        || !(cap.permissions.contains(Permissions::TRANSFER)
+                            | cap.permissions.contains(Permissions::TRANSFER))
+                    {
+                        log::warn!(
+                            "Rejected sending token copy={is_copy} {:?}",
+                            cap.permissions
+                        );
                         return SyscallResult::Continue(
                             Err(ErrorCode::ipc_permission_error.into()),
                         );
@@ -431,16 +453,20 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     if !is_copy {
                         moved.insert(slot);
                     }
-                    capabilities.push(cap.clone());
+                    let mut clone = cap.clone();
+                    clone.permissions -= Permissions::TRANSFER_ONCE;
+                    capabilities.push(clone);
                 }
 
                 let Some(mailbox) = tx.upgrade() else {
                     return SyscallResult::Continue(Err(ErrorCode::ipc_delivery_no_target.into()));
                 };
 
-                let push_result = mailbox
-                    .lock()
-                    .push_reliable(ipc::Message { data, capabilities });
+                let push_result = mailbox.lock().push_reliable(ipc::Message {
+                    data,
+                    capabilities,
+                    badge,
+                });
                 match push_result {
                     Ok(event) => {
                         // Delivered, remove moved capabilities from the sender
@@ -450,11 +476,10 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                         if let Some(ipc::TriggerEvent(event)) = event {
                             sched.on_explicit_event(event);
                         }
-                        SyscallResult::Continue(Ok(0))
+                        SyscallResult::Continue(Ok((0, 0, 0)))
                     },
                     Err(_) if blocking => {
-                        // TODO: wait for an explicit "space available" event instead of polling
-                        SyscallResult::RepeatAfter(WaitFor::None)
+                        todo!("Queue full and backpressure waiting not implemented");
                     },
                     Err(_) => {
                         SyscallResult::Continue(Err(ErrorCode::ipc_delivery_target_full.into()))
@@ -473,7 +498,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 };
 
                 let Object::Receiver(ref rx) = cap.object else {
-                    return SyscallResult::Continue(Err(ErrorCode::ipc_incorrect_cap.into()));
+                    return SyscallResult::Continue(Err(ErrorCode::cap_type_unsupported.into()));
                 };
 
                 // Release the borrow of the process capability table
@@ -543,54 +568,85 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     }
                 }
 
-                // Return both lengths packed: data length in the low 32 bits,
-                // capability count in the high 32 bits
-                SyscallResult::Continue(Ok((data_len as u64) | ((num_recv_caps as u64) << 32)))
+                SyscallResult::Continue(Ok((data_len as u64, num_recv_caps as u64, msg.badge)))
             },
-            SC::ipc_select => {
-                todo!();
-                // let (subs_len, subs, nonblocking, _, _, _) = rsc.args;
+            SC::cap_select => {
+                let (caps_len, caps_ptr, nonblocking, _, _, _) = rsc.args;
 
-                // if subs_len == 0 {
-                //     return SyscallResult::Continue(Err(ErrorCode::empty_list_argument.into()));
-                // }
+                if caps_len == 0 {
+                    return SyscallResult::Continue(Err(ErrorCode::empty_list_argument.into()));
+                }
 
-                // let subs = VirtAddr::new(subs);
+                if caps_len > MAX_CAPABILITIES_PER_SELECT as u64 {
+                    return SyscallResult::Continue(Err(ErrorCode::ipc_too_many_caps.into()));
+                }
 
-                // let mut ipc_manager = ipc::IPC.try_lock().expect("IPC LOCKED");
-                // let size = mem::size_of::<ipc::SubscriptionId>() as u64;
-                // let blocking = nonblocking == 0;
+                let caps_ptr = VirtAddr::new(caps_ptr);
+                let size = mem::size_of::<CapabilitySlot>() as u64;
 
-                // log::trace!("ipc_select n={} blocking={}", subs_len, blocking);
+                let blocking = nonblocking == 0;
 
-                // if let Some((_area, subs_slice)) =
-                //     unsafe { process.memory_slice(subs, try_len!(subs_len * size)) }
-                // {
-                //     let mut conditions = Vec::new();
-                //     for (index, sub_bytes) in subs_slice.chunks_exact(8).enumerate() {
-                //         let sub_id = ipc::SubscriptionId::from_u64(u64::from_le_bytes(
-                //             sub_bytes.try_into().unwrap(),
-                //         ));
-                //         let condition = ipc_manager.waiting_for(sub_id);
-                //         log::trace!("* {:?} condition = {:?}", sub_id, condition);
+                log::trace!("cap_select n={} blocking={}", caps_len, blocking);
 
-                //         if condition == WaitFor::None {
-                //             return SyscallResult::Continue(Ok(index as u64));
-                //         }
+                let mut caps_in = [CapabilitySlot::MAX; MAX_CAPABILITIES_PER_SELECT]; // dummy value
+                if let Some((_area, caps_slice)) =
+                    unsafe { process.memory_slice(caps_ptr, try_len!(caps_len * size)) }
+                {
+                    for (index, cap_bytes) in caps_slice
+                        .chunks_exact(mem::size_of::<CapabilitySlot>())
+                        .enumerate()
+                    {
+                        caps_in[index] =
+                            CapabilitySlot::from_le_bytes(cap_bytes.try_into().unwrap());
+                    }
+                } else {
+                    return SyscallResult::Terminate(process::ProcessResult::Failed(
+                        process::Error::Pointer(caps_ptr),
+                    ));
+                }
 
-                //         conditions.push(condition);
-                //     }
+                let mut conditions = Vec::new();
+                for (index, cap_slot) in caps_in.into_iter().take(caps_len as usize).enumerate() {
+                    let Some(cap) = process.capabilities.get(&cap_slot) else {
+                        panic!("{index} {cap_slot} {}", caps_len);
+                        return SyscallResult::Continue(Err(ErrorCode::cap_slot_empty.into()));
+                    };
 
-                //     if !blocking {
-                //         return SyscallResult::Continue(Err(ErrorCode::would_block.into()));
-                //     }
+                    let condition = match &cap.object {
+                        Object::Process { id, permissions } => {
+                            todo!("Wait for process termination");
+                        },
+                        Object::Receiver(mutex) => {
+                            let mut mailbox = mutex.try_lock().expect("Mailbox locked?");
+                            mailbox.wait_for()
+                        },
+                        Object::Sender { target, badge } => {
+                            todo!("Wait for space in the buffer");
+                        },
+                        Object::Irq { number } => {
+                            todo!("Wait for IRQ");
+                        },
+                        other => {
+                            return SyscallResult::Continue(Err(
+                                ErrorCode::cap_type_unsupported.into()
+                            ));
+                        },
+                    };
 
-                //     SyscallResult::RepeatAfter(WaitFor::FirstOf(conditions))
-                // } else {
-                //     SyscallResult::Terminate(process::ProcessResult::Failed(
-                //         process::Error::Pointer(subs),
-                //     ))
-                // }
+                    log::trace!("* {:?} condition = {:?}", cap_slot, condition);
+
+                    if condition == WaitFor::None {
+                        return SyscallResult::Continue(Ok((index as u64, 0, 0)));
+                    }
+
+                    conditions.push(condition);
+                }
+
+                if !blocking {
+                    return SyscallResult::Continue(Err(ErrorCode::would_block.into()));
+                }
+
+                SyscallResult::RepeatAfter(WaitFor::FirstOf(conditions))
             },
             SC::kernel_log_read => {
                 let (buf_len, buf_ptr, _, _, _, _) = rsc.args;
@@ -599,7 +655,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 if let Some((_area, slice)) = unsafe { process.memory_slice_mut(buf_ptr, buf_len) }
                 {
                     let count = crate::syslog::syscall_read(slice);
-                    SyscallResult::Continue(Ok(count as u64))
+                    SyscallResult::Continue(Ok((count as u64, 0, 0)))
                 } else {
                     SyscallResult::Terminate(process::ProcessResult::Failed(
                         process::Error::Pointer(buf_ptr),
@@ -607,7 +663,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 }
             },
             SC::irq_set_handler => {
-                let (_ird, _image_len, _image_ptr, _, _, _) = rsc.args;
+                let (_irq, _image_len, _image_ptr, _, _, _) = rsc.args;
                 todo!();
                 // let image_len = try_len!(image_len);
                 // let image_ptr = VirtAddr::new(image_ptr);
@@ -622,12 +678,23 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 //     unsafe { m.unmap_area(area) };
                 //     m.free_virtual_area(area);
 
-                //     SyscallResult::Continue(Ok(unsafe { pid.as_u64() }))
+                //     SyscallResult::Continue(Ok((unsafe { pid.as_u64() }, 0, 0)))
                 // } else {
                 //     SyscallResult::Terminate(process::ProcessResult::Failed(
                 //         process::Error::Pointer(image_ptr),
                 //     ))
                 // }
+            },
+            SC::irq_subscribe => {
+                let (irq_number, _, _, _, _, _) = rsc.args;
+                let number = irq_number.try_into().expect("TODO: error handling");
+                let cap_slot = process.next_capability_id;
+                process.capabilities.insert(cap_slot, Capability {
+                    permissions: Permissions::empty(),
+                    object: Object::Irq { number },
+                });
+                process.next_capability_id = process.next_capability_id.strict_add(1);
+                SyscallResult::Continue(Ok((cap_slot as u64, 0, 0)))
             },
             SC::mmap_physical => {
                 use d7abi::MemoryProtectionFlags as PFlags;
@@ -701,7 +768,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                     }
                 }
 
-                SyscallResult::Continue(Ok(0))
+                SyscallResult::Continue(Ok((0, 0, 0)))
             },
             SC::dma_allocate => {
                 let (len, _, _, _, _, _) = rsc.args;
@@ -709,12 +776,12 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 log::debug!("[pid={:2}] dma_allocate len={}", pid, len);
                 let mut dma_a = memory::dma_allocator::DMA_ALLOCATOR.lock();
                 let region = dma_a.allocate(len as usize);
-                SyscallResult::Continue(Ok(region.start.as_u64()))
+                SyscallResult::Continue(Ok((region.start.as_u64(), 0, 0)))
             },
             SC::dma_free => {
                 log::warn!("Ignoring syscall dma_free");
                 // TODO
-                SyscallResult::Continue(Ok(0))
+                SyscallResult::Continue(Ok((0, 0, 0)))
             },
             SC::mem_alloc => {
                 let (len, _, _, _, _, _) = rsc.args;
@@ -723,7 +790,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 log::debug!("[pid={:2}] mem_alloc len={:x}", pid, len);
 
                 match process.memory_alloc(len) {
-                    Ok(slot) => SyscallResult::Continue(Ok(slot as u64)),
+                    Ok(slot) => SyscallResult::Continue(Ok((slot as u64, 0, 0))),
                     Err(code) => SyscallResult::Continue(Err(code.into())),
                 }
             },
@@ -752,7 +819,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 );
 
                 match process.memory_map(cap_slot, area_ptr, flags) {
-                    Ok(()) => SyscallResult::Continue(Ok(0)),
+                    Ok(()) => SyscallResult::Continue(Ok((0, 0, 0))),
                     Err(code) => SyscallResult::Continue(Err(code.into())),
                 }
             },
@@ -765,7 +832,7 @@ fn syscall(sched: &mut Scheduler, process: &mut Process, rsc: RawSyscall) -> Sys
                 log::debug!("[pid={:2}] mem_unmap slot={}", pid, cap_slot);
 
                 match process.memory_unmap(cap_slot) {
-                    Ok(()) => SyscallResult::Continue(Ok(0)),
+                    Ok(()) => SyscallResult::Continue(Ok((0, 0, 0))),
                     Err(code) => SyscallResult::Continue(Err(code.into())),
                 }
             },
@@ -816,27 +883,27 @@ pub fn handle_syscall(pid: ProcessId) -> SyscallResultAction {
         args: (reg_rdi, reg_rsi, reg_rdx, reg_r8, reg_r9, reg_r10),
     };
     log::trace!(
-        "[pid={:2}] <= {:?} ",
+        "[pid={:2}] <- {:?} ",
         pid,
         d7abi::SyscallNumber::try_from(rsc.routine).ok()
     );
     let res = syscall(&mut sched, &mut process, rsc);
-    log::trace!("[pid={:2}] => {:?} ", pid, res);
+    log::trace!("[pid={:2}] -> {:?} ", pid, res);
 
     // Write result register values into the process stack.
-    // rax: success flag, rdi/rsi/rdx: return values (or error code in rdi).
-    // Only a single return value is produced for now; rsi and rdx are zeroed
+    // rax: success flag, rdi/rsi/rdx: return values.
+    // On error the error code is in rdi, and rsi and rdx are zeroed
     // so that the argument values passed in them don't leak back as results.
     if let SyscallResult::Continue(r) | SyscallResult::Switch(r, _) = res {
-        let (success, value) = match r {
+        let (success, values) = match r {
             Ok(v) => (1, v),
-            Err(e) => (0, e),
+            Err(e) => (0, (e, 0, 0)),
         };
         unsafe {
             process.write_stack_u64(0, success); // rax
-            process.write_stack_u64(5, value); // rdi
-            process.write_stack_u64(4, 0); // rsi
-            process.write_stack_u64(3, 0); // rdx
+            process.write_stack_u64(5, values.0); // rdi
+            process.write_stack_u64(4, values.1); // rsi
+            process.write_stack_u64(3, values.2); // rdx
         }
     }
 

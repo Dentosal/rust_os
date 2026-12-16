@@ -197,7 +197,9 @@ impl<T> Bounded<T> {
 
     /// Whether `amount` more units fit
     fn fits(&self, amount: usize) -> bool {
-        self.count.checked_add(amount).is_some_and(|c| c <= self.limit)
+        self.count
+            .checked_add(amount)
+            .is_some_and(|c| c <= self.limit)
     }
 
     /// Account for `removed` units taken back from `inner`

@@ -34,12 +34,17 @@ pub enum Object {
         pages: Arc<[Allocation]>,
         permissions: MemoryPermissions,
     },
+    /// Wait for IRQ to trigger. Currently just a token object that anyone can request.
+    Irq { number: u8 },
     /// Process control permissions
     Process {
         id: ProcessId,
         permissions: ProcessPermissions,
     },
     /// IPC channel receiver
+    /// TODO: change from Arc<Mutex<>> to something that has:
+    /// * "last sender closed" -detection
+    /// * lockless semantics?
     Receiver(Arc<Mutex<Mailbox>>),
     /// IPC channel sender
     Sender {
@@ -58,6 +63,9 @@ bitflags::bitflags! {
         const DUPLICATE = (1 << 0);
         /// Can send over IPC
         const TRANSFER  = (1 << 1);
+        /// Can send over IPC only once, i.e. this gets removed on first ipc transfer.
+        /// Note that if TRANSFER bit is on, transferring is still allowed afterwards.
+        const TRANSFER_ONCE  = (1 << 2);
     }
 
     /// Permissions for memory capability [`Object::Memory`].

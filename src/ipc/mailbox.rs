@@ -1,6 +1,6 @@
 use crate::{
     ipc::{Message, TriggerEvent, event_queue::EventQueue},
-    multitasking::ExplicitEventId,
+    multitasking::{ExplicitEventId, WaitFor},
 };
 
 /// A mailbox will reject (reliable) or drop (unreliable)
@@ -55,6 +55,11 @@ impl Mailbox {
     /// Remove the next message, if any
     pub fn pop(&mut self) -> Option<Message> {
         self.queue.pop()
+    }
+
+    /// Wait condition for a new message
+    pub fn wait_for(&mut self) -> WaitFor {
+        self.queue.wait_for()
     }
 }
 

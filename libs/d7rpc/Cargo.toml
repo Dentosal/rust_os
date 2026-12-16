@@ -5,6 +5,11 @@ edition = "2024"
 
 [dependencies]
 d7rpc_derive = { path = "../d7rpc_derive" }
+d7abi = { path = "../d7abi", optional = true }
+
+[features]
+# `ipc_pack` and `ipc_unpack`, using the IPC message limits from d7abi
+ipc = ["dep:d7abi"]
 
 [dev-dependencies]
 proptest = "1"

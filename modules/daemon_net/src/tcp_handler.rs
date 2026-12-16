@@ -241,7 +241,7 @@ impl TcpHandler {
         None
     }
 
-    /// Returns a set of subscription ids usable by ipc_select
+    /// Returns a set of subscription ids usable by cap_select
     pub fn subscriptions(&self) -> impl Iterator<Item = (SubscriptionId, SocketId)> + '_ {
         self.sockets
             .iter()

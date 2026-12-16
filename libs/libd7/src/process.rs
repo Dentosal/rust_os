@@ -17,13 +17,25 @@ impl Capability for Process {
     fn cap_slot(&self) -> u32 {
         self.raw.cap_slot()
     }
+
+    fn into_raw(self) -> RawCapability {
+        self.raw
+    }
 }
 impl Process {
-    pub unsafe fn from_cap_slot(cap_slot: u32) -> Self {
+    /// # Safety
+    /// `raw` must be a process capability
+    pub unsafe fn from_raw(raw: RawCapability) -> Self {
         Self {
-            raw: unsafe { RawCapability::from_cap_slot(cap_slot) },
+            raw,
             cached_pid: spin::Once::new(),
         }
+    }
+
+    /// # Safety
+    /// `cap_slot` must contain a process capability, and no other handle may own it
+    pub(crate) unsafe fn from_cap_slot(cap_slot: u32) -> Self {
+        unsafe { Self::from_raw(RawCapability::from_cap_slot(cap_slot)) }
     }
 
     /// Process id of the process, queried from the kernel on first use

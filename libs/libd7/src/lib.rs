@@ -32,8 +32,17 @@ use core::arch::asm;
 use core::panic::PanicInfo;
 
 pub use d7abi;
+pub use d7rpc;
+pub use log;
 pub use pinecone;
 pub use x86_64::{self, PhysAddr, VirtAddr};
+
+pub mod collections {
+    pub use hashbrown::*;
+}
+
+// Needed by proc macros
+extern crate self as libd7;
 
 #[macro_use]
 extern crate alloc;
@@ -75,6 +84,7 @@ static LOGGER: SimpleLogger = SimpleLogger;
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() {
     log::set_logger(&LOGGER).expect("Logger error");
+    log::set_max_level(LOG_LEVEL.to_level_filter());
 
     #[cfg(not(feature = "custom-bootstrap-channel"))]
     bootstrap::bootstrap();

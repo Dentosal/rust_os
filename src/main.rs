@@ -130,6 +130,7 @@ pub extern "C" fn rust_main() -> ! {
                 })
                 .unwrap(),
                 capabilities: vec![],
+                badge: 0,
             })
             .expect("Mailbox full, how?");
     }

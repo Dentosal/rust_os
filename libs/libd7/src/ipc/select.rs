@@ -2,17 +2,19 @@
 macro_rules! select_inner {
     (
         $( any ($any:expr) -> $var:ident => $abody:expr , )*
-        $( one ($sub:expr) => $cbody:expr , )*
+        $( one ($one:expr) => $cbody:expr , )*
         nonblocking $nonblocking:literal => $bbody:expr ,
         error -> $e:ident => $ebody:expr
     ) => {
         {
             use $crate::capability::Capability;
             use $crate::d7abi::SyscallErrorCode;
-            let mut subs = ::alloc::vec::Vec::new();
-            $(subs.push($sub.cap_id());)*
-            $(subs.extend($any.iter().map(|v| v.cap_id()));)*
-            match $crate::syscall::ipc_select(&subs, $nonblocking) {
+            // Capability slots. Method-call syntax so that auto-deref applies,
+            // which allows both owned handles and references to them.
+            let mut list: ::alloc::vec::Vec<u32> = ::alloc::vec::Vec::new();
+            $(list.push((&$one).cap_slot());)*
+            $(list.extend($any.iter().map(|v| v.cap_slot()));)*
+            match $crate::syscall::cap_select(&list, $nonblocking) {
                 Ok(index) => 'select: {
                     let mut i = 0;
                     $(
@@ -41,23 +43,23 @@ macro_rules! select_inner {
 macro_rules! select {
     (
         $( any ($any:expr) -> $var:ident => $abody:expr , )*
-        $( one ($sub:expr) => $cbody:expr , )*
+        $( one ($one:expr) => $cbody:expr , )*
         would_block => $bbody:expr ,
         error -> $e:ident => $ebody:expr $(,)?
     ) => {$crate::select_inner!{
         $( any ($any) -> $var => $abody , )*
-        $( one ($sub) => $cbody , )*
+        $( one ($one) => $cbody , )*
         nonblocking true => $bbody,
         error -> $e => $ebody
     }};
 
     (
         $( any ($any:expr) -> $var:ident => $abody:expr , )*
-        $( one ($sub:expr) => $cbody:expr , )*
+        $( one ($one:expr) => $cbody:expr , )*
         error -> $e:ident => $ebody:expr $(,)?
     ) => {$crate::select_inner!{
         $( any ($any) -> $var => $abody , )*
-        $( one ($sub) => $cbody , )*
+        $( one ($one) => $cbody , )*
         nonblocking false => {unreachable!("Nonblocking system call would_block")},
         error -> $e => $ebody
     }};
@@ -66,21 +68,21 @@ macro_rules! select {
 
     (
         $( any ($any:expr) -> $var:ident => $abody:expr , )*
-        $( one ($sub:expr) => $cbody:expr , )*
+        $( one ($one:expr) => $cbody:expr , )*
         would_block => $bbody:expr
     ) => {$crate::select_inner!{
         $( any ($any) -> $var => $abody , )*
-        $( one ($sub) => $cbody , )*
+        $( one ($one) => $cbody , )*
         nonblocking true => $bbody,
         error -> err => { ::core::panic!("Unhandled error in select!: {:?}", err) }
     }};
 
     (
         $( any ($any:expr) -> $var:ident => $abody:expr , )*
-        $( one ($sub:expr) => $cbody:expr ),*
+        $( one ($one:expr) => $cbody:expr ),*
     ) => {$crate::select_inner!{
         $( any ($any) -> $var => $abody , )*
-        $( one ($sub) => $cbody , )*
+        $( one ($one) => $cbody , )*
         nonblocking false => {unreachable!()},
         error -> err => { ::core::panic!("Unhandled error in select!: {:?}", err) }
     }};

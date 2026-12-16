@@ -22,4 +22,6 @@ pub struct Message {
     pub data: Vec<u8>,
     /// Transferred capabilities, at most `MAX_CAPABILITIES_PER_SEND`
     pub capabilities: Vec<Capability>,
+    /// Sender's badge
+    pub badge: u64,
 }

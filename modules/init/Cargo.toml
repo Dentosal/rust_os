@@ -15,6 +15,7 @@ panic = "abort"
 panic = "abort"
 
 [dependencies]
+d7_init_api = { path = "../init_api" }
 log = "0.4"
 
 [dependencies.hashbrown]

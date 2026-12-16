@@ -16,6 +16,9 @@ spin = "0.9"
 pinecone = "0.2"
 log = "0.4"
 
+d7rpc = { path = "../d7rpc", features = ["ipc"] }
+d7rpc_api = { path = "../d7rpc_api" }
+
 [dependencies.bitflags]
 version = "2"
 features = ["serde"]

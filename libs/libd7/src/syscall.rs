@@ -1,6 +1,8 @@
+use alloc::vec::Vec;
 use core::arch::asm;
 use core::convert::{TryFrom, TryInto};
 use core::mem::MaybeUninit;
+use d7abi::MintPermissions;
 use x86_64::{PhysAddr, VirtAddr};
 
 use d7abi::{SyscallNumber, process::ProcessId};
@@ -11,7 +13,7 @@ use super::{
     capability::{Capability, RawCapability},
     ipc::{
         MAX_BYTES_PER_SEND, MAX_CAPABILITIES_PER_SELECT, MAX_CAPABILITIES_PER_SEND, Receiver,
-        SendCapability, Sender,
+        SendCap, SendError, Sender,
     },
     process::Process,
 };
@@ -32,7 +34,9 @@ pub type SyscallResult<T> = Result<T, SyscallErrorCode>;
 
 /// # Safety
 /// Allows any unsafe system call to be called, and doesn't protect from invalid arguments.
-pub unsafe fn syscall(number: u64, args: (u64, u64, u64, u64, u64, u64)) -> SyscallResult<(u64, u64, u64)> {
+pub unsafe fn syscall(
+    number: u64, args: (u64, u64, u64, u64, u64, u64),
+) -> SyscallResult<(u64, u64, u64)> {
     let mut success: u64;
     let result: (u64, u64, u64);
     let (r0, r1, r2): (u64, u64, u64);
@@ -113,7 +117,11 @@ pub fn exec(image: &[u8], args: &[&str]) -> SyscallResult<(Process, Sender)> {
 
 /// Access kernel entropy pool
 pub fn random(seed: u64) -> u64 {
-    unsafe { syscall!(SyscallNumber::random; seed).expect("random returned an error").0 }
+    unsafe {
+        syscall!(SyscallNumber::random; seed)
+            .expect("random returned an error")
+            .0
+    }
 }
 
 /// This system call never fails, and does not return anything
@@ -127,53 +135,75 @@ pub fn sched_sleep_ns(ns: u64) -> SyscallResult<()> {
 }
 
 /// Create a new IPC channel pair
-pub fn ipc_make_mailbox() -> SyscallResult<(Sender, Receiver)> {
+pub fn ipc_make_mailbox() -> SyscallResult<Receiver> {
     unsafe {
         let slot: u64 = syscall!(SyscallNumber::ipc_make_mailbox)?.0;
         let slot: u32 = slot.try_into().expect("Invalid capability slot");
-        Ok((
-            Sender::from_cap_slot(slot.strict_add(1)),
-            Receiver::from_cap_slot(slot),
-        ))
+        Ok(Receiver::from_cap_slot(slot))
+    }
+}
+
+/// Mint a new sender with a badge
+pub fn ipc_mint(rx: &Receiver, badge: u64, permissions: MintPermissions) -> SyscallResult<Sender> {
+    unsafe {
+        let slot: u64 =
+            syscall!(SyscallNumber::ipc_mint; rx.cap_slot() as u64, badge, permissions as u64)?.0;
+        let slot: u32 = slot.try_into().expect("Invalid capability slot");
+        Ok(Sender::from_cap_slot(slot))
     }
 }
 
 /// Send a message without capabilities
 pub fn ipc_send_nocaps(to: &Sender, data: &[u8], blocking: bool) -> SyscallResult<()> {
-    ipc_send(
-        to,
-        data,
-        &[] as &[(SendCapability, &RawCapability)],
-        blocking,
-    )
+    ipc_send(to, data, [], blocking).map_err(|e| e.code)
 }
 
-/// Send a message and possibly capabilities
-/// Atomic capability transfer
-pub fn ipc_send(
-    to: &Sender, data: &[u8], capabilities: &[(SendCapability, &impl Capability)], blocking: bool,
-) -> SyscallResult<()> {
+/// Send a message and possibly capabilities.
+///
+/// The capability transfer is atomic: on success all moved capabilities
+/// are given to the receiver, on failure none are, and they're returned
+/// in the error. The receiver gets the capabilities in the given order.
+pub fn ipc_send<'a>(
+    to: &Sender, data: &[u8], capabilities: impl IntoIterator<Item = SendCap<'a>>, blocking: bool,
+) -> Result<(), SendError> {
     assert!(data.len() <= MAX_BYTES_PER_SEND);
-    assert!(capabilities.len() <= MAX_CAPABILITIES_PER_SEND);
     let mut caps = [u64::MAX; MAX_CAPABILITIES_PER_SEND]; // Invalid slot as placeholder
-    for (i, (send, cap)) in capabilities.iter().enumerate() {
-        caps[i] = cap.cap_slot() as u64
-            | (match send {
-                SendCapability::Move => 0,
-                SendCapability::Copy => 1,
-            } << 32);
+    let mut count = 0;
+    let mut moved = Vec::new();
+    for cap in capabilities {
+        assert!(count < MAX_CAPABILITIES_PER_SEND, "Too many capabilities");
+        caps[count] = match cap {
+            SendCap::Move(raw) => {
+                let entry = raw.cap_slot() as u64; // mode 0
+                moved.push(raw);
+                entry
+            },
+            SendCap::Copy(cap) => cap.cap_slot() as u64 | (1 << 32),
+        };
+        count += 1;
     }
-    let packed =
-        (data.len() as u64) | ((capabilities.len() as u64) << 32) | ((blocking as u64) << 63);
-    unsafe {
+    let packed = (data.len() as u64) | ((count as u64) << 32) | ((blocking as u64) << 63);
+    let result = unsafe {
         syscall!(
             SyscallNumber::ipc_send;
-            to.cap_slot()  as u64,
+            to.cap_slot() as u64,
             packed,
             data.as_ptr() as u64,
             caps.as_ptr() as u64
         )
-        .map(|_| ())
+    };
+    match result {
+        Ok(_) => {
+            // The kernel removed the moved capabilities from this process
+            for raw in moved {
+                raw.into_slot();
+            }
+            Ok(())
+        },
+        Err(code) => Err(SendError {
+            code,
+            returned: moved,
+        }),
     }
 }
 
@@ -189,15 +219,15 @@ pub fn ipc_receive(
     capabilities: &mut [MaybeUninit<RawCapability>; MAX_CAPABILITIES_PER_SEND],
 ) -> SyscallResult<(usize, usize, u64)> {
     unsafe {
-        let packed = syscall!(
+        let (data_len, caps_len, badge) = syscall!(
             SyscallNumber::ipc_receive;
             receiver.cap_slot() as u64,
             data.as_mut_ptr() as u64,
             data.len() as u64,
             capabilities.as_mut_ptr() as u64
-        )?.0;
-        let data_len = packed as u32 as usize;
-        let caps_len = (packed >> 32) as usize;
+        )?;
+        let data_len = data_len as usize;
+        let caps_len = caps_len as usize;
         assert!(data_len <= data.len(), "Kernel returned too much data");
         assert!(
             caps_len <= MAX_CAPABILITIES_PER_SEND,
@@ -207,23 +237,18 @@ pub fn ipc_receive(
     }
 }
 
-/// Select first available message from a list of subscriptions
-pub fn ipc_select(receivers: &[&Receiver], nonblocking: bool) -> SyscallResult<usize> {
-    if receivers.is_empty() {
-        panic!("Cannot ipc_select from an empty list");
-    }
-
-    assert!(receivers.len() <= MAX_CAPABILITIES_PER_SELECT);
-    let mut caps = [u64::MAX; MAX_CAPABILITIES_PER_SELECT]; // Invalid slot as placeholder
-    for (i, cap) in receivers.iter().enumerate() {
-        caps[i] = cap.cap_slot() as u64;
+/// Select first capability that's ready from a list of capability slots.
+/// Returns the index of the selected slot in `items`.
+pub fn cap_select(items: &[u32], nonblocking: bool) -> SyscallResult<usize> {
+    if items.is_empty() {
+        panic!("Cannot cap_select from an empty list");
     }
 
     unsafe {
         Ok(syscall!(
-            SyscallNumber::ipc_select;
-            receivers.len() as u64,
-            caps.as_ptr() as u64,
+            SyscallNumber::cap_select;
+            items.len() as u64,
+            items.as_ptr() as u64,
             nonblocking as u64
         )?
         .0 as usize)
@@ -260,6 +285,15 @@ pub unsafe fn irq_set_handler(irq: u8, code: &mut [u8]) -> SyscallResult<()> {
 
     syscall!(SyscallNumber::irq_set_handler; irq as u64, len, ptr)?;
     Ok(())
+}
+
+pub fn irq_subscribe(irq: u8) -> SyscallResult<RawCapability> {
+    unsafe {
+        let slot = syscall!(SyscallNumber::irq_subscribe; irq as u64)?.0;
+        Ok(RawCapability::from_cap_slot(
+            slot.try_into().expect("TODO: err"),
+        ))
+    }
 }
 
 /// Map a physical address block to this process.
@@ -316,11 +350,13 @@ pub unsafe fn dma_free(phys_addr: PhysAddr, len: u64) -> SyscallResult<()> {
     Ok(())
 }
 
-/// Delete a capability. For memory capabilities, this also
-/// unmaps all mappings made through it.
-pub fn cap_delete(cap: impl Capability) -> SyscallResult<()> {
+/// Raw slot index, needed by RawCapability Drop impl.
+/// # Safety
+/// Deleting a capabilty invalidates it's mappings.
+/// No safe delete option is provided; simply drop it and this gets called.
+pub unsafe fn cap_delete_raw(cap: u32) -> SyscallResult<()> {
     unsafe {
-        syscall!(SyscallNumber::cap_delete; cap.cap_slot() as u64)?;
+        syscall!(SyscallNumber::cap_delete; cap as u64)?;
     }
     Ok(())
 }

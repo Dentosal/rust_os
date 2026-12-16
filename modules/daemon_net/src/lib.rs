@@ -165,13 +165,7 @@ lazy_static::lazy_static! {
 fn main() -> ! {
     println!("Network daemon starting");
 
-    // TODO: Instead of enumerating NICs here, provide an
-    // endpoint that NICs register when they are ready
-    let nics = ["ne2k", "rtl8139"];
-
-    // Wait until a driver is available
-    let drivers: &[String] = &nics.map(|nic| format!("driver_{}", nic));
-    service::wait_for_any(drivers);
+    // Open a service, wait for NICs. While none available, reply with errors.
 
     let mut mac_addr: Option<MacAddr> = None;
     for nic in nics {

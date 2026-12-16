@@ -39,6 +39,8 @@
 
 #![no_std]
 
+#[cfg(feature = "ipc")]
+use alloc::vec::Vec;
 pub use d7rpc_derive::*;
 
 extern crate alloc;
@@ -89,6 +91,28 @@ where Self: Sized
     ) -> Result<Self, UnpackError>;
 }
 
+#[cfg(feature = "ipc")]
+pub fn ipc_pack<T, A>(value: T) -> Result<(Vec<u8>, Vec<A>), PackError<T>>
+where T: RpcTransferFormat<A> {
+    let mut data = io::Bounded::new(Vec::new(), d7abi::ipc::MAX_BYTES_PER_SEND);
+    let mut caps = io::Bounded::new(Vec::new(), d7abi::ipc::MAX_CAPABILITIES_PER_SEND);
+    RpcTransferFormat::<A>::pack(value, &mut data, &mut caps)?;
+    Ok((data.into_inner(), caps.into_inner()))
+}
+
+#[cfg(feature = "ipc")]
+pub fn ipc_unpack<T, A>(data: &[u8], caps: Vec<A>) -> Result<T, UnpackError>
+where T: RpcTransferFormat<A> {
+    let mut data_src: &[u8] = &data;
+    let mut caps_src = caps.into_iter();
+    let value: T =
+        RpcTransferFormat::<A>::unpack(&mut data_src, &mut caps_src, &UnpackConfig::default())?;
+    if !data_src.is_empty() || caps_src.len() != 0 {
+        return Err(UnpackError::TrailingData);
+    }
+    Ok(value)
+}
+
 /// Make `$t` an auxiliary item type: values of it are moved to the auxiliary
 /// stream as-is, writing nothing to the data stream.
 ///
@@ -101,9 +125,14 @@ macro_rules! impl_auxiliary {
             fn pack<D: $crate::io::PushData, X: $crate::io::PushAuxiliary<$t>>(
                 self, _data: &mut D, auxiliary: &mut X,
             ) -> ::core::result::Result<(), $crate::error::PackError<Self>> {
-                auxiliary.push(self).map_err(|$crate::io::AuxiliaryFull(item)| {
-                    $crate::error::PackError::new($crate::error::PackErrorKind::AuxiliaryFull, item)
-                })
+                auxiliary
+                    .push(self)
+                    .map_err(|$crate::io::AuxiliaryFull(item)| {
+                        $crate::error::PackError::new(
+                            $crate::error::PackErrorKind::AuxiliaryFull,
+                            item,
+                        )
+                    })
             }
 
             fn unpack<D: $crate::io::PullData, X: $crate::io::PullAuxiliary<$t>>(
@@ -113,4 +142,19 @@ macro_rules! impl_auxiliary {
             }
         }
     };
+}
+
+/// Used by generated code
+#[doc(hidden)]
+pub mod __private {
+    /// Bound for service method arguments passed by reference
+    #[diagnostic::on_unimplemented(
+        message = "service method argument `&{Self}` must be cloneable (`ToOwned`) to be sent",
+        label = "borrowed arguments are sent as an owned copy",
+        note = "values that can't be copied, like capabilities, must be passed by value: they are moved to the server"
+    )]
+    pub trait BorrowedArgument: alloc::borrow::ToOwned {}
+    impl<T: ?Sized + alloc::borrow::ToOwned> BorrowedArgument for T {}
+
+    pub const fn assert_borrowed_argument<T: ?Sized + BorrowedArgument>() {}
 }

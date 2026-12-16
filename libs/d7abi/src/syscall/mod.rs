@@ -18,13 +18,14 @@ pub enum SyscallNumber {
     sched_sleep_ns = 0x51,
     cap_duplicate = 0x60,
     cap_delete = 0x61,
+    cap_select = 0x62,
     ipc_make_mailbox = 0x70,
     ipc_mint = 0x71,
     ipc_send = 0x72,
     ipc_receive = 0x73,
-    ipc_select = 0x74,
     kernel_log_read = 0x80,
     irq_set_handler = 0x84,
+    irq_subscribe = 0x85,
     mmap_physical = 0x90,
     dma_allocate = 0x92,
     dma_free = 0x93,
@@ -53,15 +54,15 @@ pub enum SyscallErrorCode {
     /// Capability slot empty
     cap_slot_empty,
     /// Incorrect capabilty type for this operation
-    ipc_incorrect_cap,
+    cap_type_unsupported,
+    /// Incorrect permission flags or argument for this operation
+    cap_permissions_unsupported,
     /// Reliable transfer failed: no targets selected
     ipc_delivery_no_target,
     /// Reliable transfer failed: target inbox is full
     ipc_delivery_target_full,
-    /// Reliable transfer failed: target negative acknowledged
-    ipc_delivery_target_nack,
-    /// Attempt use unsubscribed id
-    ipc_unsubscribed,
+    /// Given buffer is too small
+    ipc_buffer_too_small,
     /// Permission error
     ipc_permission_error,
     /// Attempting to use too many capabilities in a single ipc call
@@ -76,6 +77,4 @@ pub enum SyscallErrorCode {
     mmap_incorrect_alignment,
     /// Operation is not allowed
     mmap_permission_error,
-    /// Receive buffer is too small for the message. The message is not consumed.
-    ipc_buffer_too_small,
 }

@@ -27,7 +27,9 @@ d7rpc::impl_auxiliary!(OtherToken);
 fn pack<T: RpcTransferFormat<Token>>(value: T) -> (Vec<u8>, Vec<Token>) {
     let mut data = Vec::new();
     let mut aux = Vec::new();
-    value.pack(&mut data, &mut aux).expect("packing into a Vec cannot fail");
+    value
+        .pack(&mut data, &mut aux)
+        .expect("packing into a Vec cannot fail");
     (data, aux)
 }
 
@@ -112,7 +114,6 @@ fn enum_value() -> impl Strategy<Value = Enum<u64>> {
     ]
 }
 
-
 proptest! {
     // ---- Builtin impls ----
 
@@ -145,6 +146,31 @@ proptest! {
         roundtrip(words);
         roundtrip(strings);
         roundtrip(nested);
+    }
+
+    #[test]
+    fn arrays(a: [u32; 3], b: [String; 2], c: [[i16; 2]; 3], d: [(u8, String); 4]) {
+        roundtrip::<[u8; 0]>([]);
+        roundtrip(a);
+        roundtrip(b);
+        roundtrip(c);
+        roundtrip(d);
+    }
+
+    /// No length prefix: an array packs like its items in order
+    #[test]
+    fn array_encoding(a: [u32; 3]) {
+        let (array_data, _) = pack(a);
+        let (tuple_data, _) = pack((a[0], a[1], a[2]));
+        prop_assert_eq!(array_data, tuple_data);
+    }
+
+    #[test]
+    fn options(a: Option<u32>, b: Option<String>, c: Option<Option<i8>>, d: Vec<Option<u16>>) {
+        roundtrip(a);
+        roundtrip(b);
+        roundtrip(c);
+        roundtrip(d);
     }
 
     #[test]
@@ -329,7 +355,10 @@ enum List {
 
 fn tree() -> impl Strategy<Value = Tree> {
     any::<u32>()
-        .prop_map(|value| Tree { value, children: Vec::new() })
+        .prop_map(|value| Tree {
+            value,
+            children: Vec::new(),
+        })
         .prop_recursive(4, 32, 4, |inner| {
             (any::<u32>(), prop::collection::vec(inner, 0..4))
                 .prop_map(|(value, children)| Tree { value, children })
@@ -362,14 +391,21 @@ enum Any {
     List(List),
     Many(Vec<WithAux>),
     Mixed((String, Token, Vec<(Token, u8)>)),
+    Array([WithAux; 3]),
+    Optional(Option<WithAux>),
 }
 
 fn with_aux() -> impl Strategy<Value = WithAux> {
-    (any::<u32>(), any::<u32>(), prop::collection::vec(any::<u32>(), 0..4)).prop_map(|(id, first, rest)| WithAux {
-        id,
-        first: Token(first),
-        rest: rest.into_iter().map(Token).collect(),
-    })
+    (
+        any::<u32>(),
+        any::<u32>(),
+        prop::collection::vec(any::<u32>(), 0..4),
+    )
+        .prop_map(|(id, first, rest)| WithAux {
+            id,
+            first: Token(first),
+            rest: rest.into_iter().map(Token).collect(),
+        })
 }
 
 fn any_value() -> impl Strategy<Value = Any> {
@@ -379,9 +415,18 @@ fn any_value() -> impl Strategy<Value = Any> {
         tree().prop_map(Any::Tree),
         list().prop_map(Any::List),
         prop::collection::vec(with_aux(), 0..4).prop_map(Any::Many),
-        (any::<String>(), any::<u32>(), prop::collection::vec((any::<u32>(), any::<u8>()), 0..4)).prop_map(
-            |(s, t, v)| Any::Mixed((s, Token(t), v.into_iter().map(|(t, b)| (Token(t), b)).collect()))
-        ),
+        [with_aux(), with_aux(), with_aux()].prop_map(Any::Array),
+        prop::option::of(with_aux()).prop_map(Any::Optional),
+        (
+            any::<String>(),
+            any::<u32>(),
+            prop::collection::vec((any::<u32>(), any::<u8>()), 0..4)
+        )
+            .prop_map(|(s, t, v)| Any::Mixed((
+                s,
+                Token(t),
+                v.into_iter().map(|(t, b)| (Token(t), b)).collect()
+            ))),
     ]
 }
 
@@ -405,7 +450,8 @@ fn check_limited<T: RpcTransferFormat<Token> + Clone + PartialEq + Debug>(
                 &data.inner()[prefix.len()..],
                 aux.into_inner().split_off(prefix_aux.len()),
                 &UnpackConfig::default(),
-            ).unwrap();
+            )
+            .unwrap();
             prop_assert_eq!(unpacked, value);
         },
         Err(err) => {

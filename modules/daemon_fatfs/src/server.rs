@@ -1,16 +1,16 @@
 //! Request handling for filesystem-wide and per-file requests
 
-use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
 
 use fatfs::{Read, Seek, Write};
 
+use libd7::d7abi::MintPermissions;
 use libd7::fs::ipc_protocol::{
-    self as proto, DirEntry, EntryKind, FileReply, FileRequest, Metadata, OpenOptions,
+    self as proto, DirEntry, EntryKind, FileReply, FileRequest, MAX_IO_BYTES, Metadata,
+    OpenOptions,
 };
-use libd7::{ipc, random};
+use libd7::ipc::Receiver;
 
 use crate::cursor::{DiskCursor, DiskCursorIoError};
 
@@ -21,16 +21,11 @@ type FsDir =
     fatfs::Dir<'static, DiskCursor, fatfs::DefaultTimeProvider, fatfs::LossyOemCpConverter>;
 type FsError = fatfs::Error<DiskCursorIoError>;
 
-/// Largest single read reply, to keep IPC messages bounded
-const MAX_READ: usize = 64 * 1024;
-
+/// Open file id, the badge of its sender
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileId(u64);
 
-type FileServer = ipc::Server<FileRequest, Result<FileReply, proto::Error>>;
-
 struct OpenFile {
-    server: FileServer,
     file: FsFile,
     options: OpenOptions,
 }
@@ -39,6 +34,8 @@ pub struct FsServer {
     fs: &'static Fs,
     files: HashMap<FileId, OpenFile>,
     next_id: u64,
+    /// Receiver of the `FsFile` server, only for minting file senders
+    file_minter: Option<Receiver>,
 }
 
 fn convert_error(error: FsError) -> proto::Error {
@@ -72,11 +69,6 @@ fn normalize(path: &str) -> &str {
     path.trim_matches('/')
 }
 
-fn random_topic_name() -> String {
-    let bytes: [u8; 16] = random::crypto_arr();
-    format!("fatfsd/file/{}", u128::from_le_bytes(bytes))
-}
-
 fn entry_metadata(
     entry: &fatfs::DirEntry<'_, DiskCursor, fatfs::DefaultTimeProvider, fatfs::LossyOemCpConverter>,
 ) -> Metadata {
@@ -106,13 +98,15 @@ impl FsServer {
         Self {
             fs,
             files: HashMap::new(),
-            next_id: 0,
+            // Zero is `PUBLIC_BADGE`, reserved for the public sender
+            next_id: 1,
+            file_minter: None,
         }
     }
 
-    /// Per-file servers, for `select!`
-    pub fn open_files(&self) -> impl Iterator<Item = (FileId, &FileServer)> + '_ {
-        self.files.iter().map(|(id, f)| (*id, &f.server))
+    /// Set the receiver of the `FsFile` server, before any files are opened
+    pub fn set_file_minter(&mut self, minter: Receiver) {
+        self.file_minter = Some(minter);
     }
 
     fn open_dir(&self, path: &str) -> Result<FsDir, proto::Error> {
@@ -258,36 +252,35 @@ impl FsServer {
             file.truncate().map_err(convert_error)?;
         }
 
-        let topic = random_topic_name();
-        let server = ipc::Server::pipe(&topic).map_err(|e| {
-            log::error!("Unable to create file IPC server: {:?}", e);
-            proto::Error::Io
-        })?;
-
         let id = FileId(self.next_id);
+        // Not duplicable: copies would share the badge, i.e. the file
+        let tx = self
+            .file_minter
+            .as_ref()
+            .expect("FsFile server not set up")
+            .mint(id.0, MintPermissions::Transfer)
+            .map_err(|e| {
+                log::error!("Unable to mint a file sender: {:?}", e);
+                proto::Error::Io
+            })?;
         self.next_id += 1;
-        self.files.insert(id, OpenFile {
-            server,
-            file,
-            options,
-        });
+        self.files.insert(id, OpenFile { file, options });
 
         log::debug!("Opened {:?} as {:?} ({:?})", path, id, options);
-        Ok(proto::Reply::Opened { topic })
+        Ok(proto::Reply::Opened { file: tx })
     }
 
-    /// A per-file IPC request is available
-    pub fn file_event(&mut self, id: FileId) {
-        let open = self.files.get_mut(&id).expect("File removed incorrectly");
-        let (reply_ctx, request) = match open.server.receive() {
-            Ok(v) => v,
-            Err(e) => {
-                log::warn!("Receiving file request failed: {:?}", e);
-                return;
-            },
+    /// A request to an open file, identified by the badge of its sender
+    pub fn file_event(
+        &mut self, badge: u64, request: FileRequest,
+    ) -> Result<FileReply, proto::Error> {
+        let id = FileId(badge);
+        let Some(open) = self.files.get_mut(&id) else {
+            log::warn!("Request to unknown file {:?}", id);
+            return Err(proto::Error::InvalidInput);
         };
 
-        let reply = if let FileRequest::Close = request {
+        if let FileRequest::Close = request {
             let mut open = self.files.remove(&id).unwrap();
             if let Err(e) = open.file.flush() {
                 log::error!("Flushing file on close failed: {:?}", e);
@@ -296,10 +289,6 @@ impl FsServer {
             Ok(FileReply::NoData)
         } else {
             Self::file_request(open, request)
-        };
-
-        if let Err(err) = reply_ctx.reply(reply) {
-            log::warn!("Unable to reply to client: {:?}", err);
         }
     }
 
@@ -313,7 +302,7 @@ impl FsServer {
                 if !readable {
                     return Err(proto::Error::PermissionDenied);
                 }
-                let mut buffer = vec![0u8; n.min(MAX_READ)];
+                let mut buffer = vec![0u8; (n as usize).min(MAX_IO_BYTES)];
                 // A single read may stop at a cluster boundary, so fill as much as possible
                 let mut filled = 0;
                 while filled < buffer.len() {
@@ -332,6 +321,9 @@ impl FsServer {
                 }
                 if open.options.contains(OpenOptions::APPEND) {
                     file.seek(fatfs::SeekFrom::End(0)).map_err(convert_error)?;
+                }
+                if data.len() > MAX_IO_BYTES {
+                    return Err(proto::Error::InvalidInput);
                 }
                 if !data.is_empty() {
                     file.write_all(&data).map_err(convert_error)?;

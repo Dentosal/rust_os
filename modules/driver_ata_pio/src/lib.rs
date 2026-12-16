@@ -1,21 +1,43 @@
 #![no_std]
 #![deny(unused_must_use)]
 
-#[macro_use]
 extern crate alloc;
 
 extern crate libd7;
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
-use libd7::{ipc, select};
+
+use d7_daemon_service_api::{ROUTING_LOOKUP, RoutingClient};
+use d7_driver_ata_pio_api::{BlockDeviceServerBuilder, DiskError, MAX_SECTORS_PER_CALL, SECTOR_SIZE};
+use libd7::{bootstrap, select};
 
 mod ata_pio;
+
+/// The driver only supports LBA28
+const LBA_LIMIT: u64 = 1 << 28;
+
+/// Checks that the sectors are on the drive
+fn check_range(drive_info: &[u64], drive: u8, sector: u64, count: u64) -> Result<usize, DiskError> {
+    let capacity = *drive_info
+        .get(drive as usize)
+        .ok_or(DiskError::NoSuchDrive)?;
+    if count == 0 || count > MAX_SECTORS_PER_CALL as u64 {
+        return Err(DiskError::InvalidLength);
+    }
+    let end = sector.checked_add(count).ok_or(DiskError::OutOfRange)?;
+    if end > capacity || end > LBA_LIMIT {
+        return Err(DiskError::OutOfRange);
+    }
+    Ok(drive as usize)
+}
 
 #[unsafe(no_mangle)]
 fn main() -> ! {
     log::info!("driver starting");
 
     let controller = ata_pio::AtaPio::new();
+    assert_eq!(ata_pio::SECTOR_SIZE, SECTOR_SIZE);
 
     let drive_count = controller.drive_count();
     assert!(drive_count > 0, "No drives found");
@@ -26,37 +48,45 @@ fn main() -> ! {
 
     log::info!("drives found {:?}", drive_info);
 
-    let info: ipc::Server<(), Vec<u64>> = ipc::Server::exact("ata_pio/drives").unwrap();
-    let drive_read: Vec<ipc::Server<(u64, u8), Vec<u8>>> = (0..drive_count)
-        .map(|i| ipc::Server::exact(&format!("ata_pio/drive/{}/read", i)).unwrap())
-        .collect();
-    let drive_write: Vec<ipc::ReliableSubscription<(u64, Vec<u8>)>> = (0..drive_count)
-        .map(|i| ipc::ReliableSubscription::exact(&format!("ata_pio/drive/{}/write", i)).unwrap())
-        .collect();
+    let disk = BlockDeviceServerBuilder {
+        drives: Box::new(|| drive_info.clone()),
+        read: Box::new(|drive: u8, sector: u64, count: u8| {
+            let drive = check_range(&drive_info, drive, sector, count as u64)?;
+            Ok(unsafe { controller.read_lba(drive, sector, count) })
+        }),
+        write: Box::new(|drive: u8, sector: u64, data: Vec<u8>| {
+            if data.len() % SECTOR_SIZE != 0 {
+                return Err(DiskError::InvalidLength);
+            }
+            let count = (data.len() / SECTOR_SIZE) as u64;
+            let drive = check_range(&drive_info, drive, sector, count)?;
+            unsafe { controller.write_lba(drive, sector, &data) };
+            Ok(())
+        }),
+    }
+    .start();
 
-    let read_sub_ids: Vec<_> = drive_read.iter().map(|s| s.sub_id()).collect();
-    let write_sub_ids: Vec<_> = drive_write.iter().map(|s| s.sub_id()).collect();
+    // Port "driver_ata_pio/disk".
+    // A public sender, as each user connects with it for a sender of its own.
+    let routing = bootstrap::srv_dir()
+        .expect("No service directory")
+        .lookup(ROUTING_LOOKUP)
+        .expect("call to lookup failed")
+        .expect("Routing sender not available");
+    let routing = RoutingClient::connect(routing).expect("Connecting to routing failed");
+    routing
+        .register_port("disk", disk.make_public_client())
+        .expect("call to register_port failed")
+        .expect("Registering port disk failed");
 
-    // Inform serviced that we are running.
-    libd7::service::register("driver_ata_pio", false);
+    log::info!("driver running");
 
     loop {
         select! {
-            any(read_sub_ids) -> i => {
-                drive_read[i].handle(|(sector, count)| {
-                    // TODO: check that the sector index is valid
-                    Ok(unsafe {controller.read_lba(i, sector, count)})
-                }).unwrap();
-            },
-            any(write_sub_ids) -> i => {
-                let (ack_ctx, (sector, data)) = drive_write[i].receive().unwrap();
-                // TODO: check that the sector index is valid
-                unsafe {controller.write_lba(i, sector, &data)};
-                ack_ctx.ack().unwrap();
-            },
-            one(info) => {
-                info.handle(|()| Ok(drive_info.clone())).unwrap();
+            one(disk.receiver()) => match disk.receiver().receive() {
+                Ok((data, caps, badge)) => disk.on_message(data, caps, badge),
+                Err(err) => log::warn!("Receiving from clients failed: {:?}", err),
             }
-        };
+        }
     }
 }

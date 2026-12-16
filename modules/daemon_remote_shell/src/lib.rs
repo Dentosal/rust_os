@@ -10,19 +10,47 @@ use alloc::vec::Vec;
 #[macro_use]
 extern crate libd7;
 
+use d7_daemon_service_api::{ROUTING_LOOKUP, RoutingClient};
 use libd7::{
-    fs,
+    bootstrap::{self, BootstrapSend},
+    fs, ipc,
     net::{Ipv4Addr, SocketAddr, tcp},
-    service, syscall,
+    syscall,
 };
+
+/// Started commands, for service directories of their own
+struct Jobs {
+    routing: RoutingClient,
+    next_id: u64,
+}
+impl Jobs {
+    fn new() -> Self {
+        let routing = bootstrap::srv_dir()
+            .expect("No service directory")
+            .lookup(ROUTING_LOOKUP)
+            .expect("call to lookup failed")
+            .expect("Routing sender not available");
+        Self {
+            routing: RoutingClient::connect(routing).expect("Connecting to routing failed"),
+            next_id: 0,
+        }
+    }
+
+    /// A service directory for a new job, e.g. "rshd/job_0"
+    fn new_srv_dir(&mut self) -> Result<ipc::Sender, String> {
+        let name = format!("job_{}", self.next_id);
+        self.next_id += 1;
+        match self.routing.child(&name) {
+            Ok(Ok(tx)) => Ok(tx),
+            Ok(Err(err)) => Err(format!("{:?}", err)),
+            Err(err) => Err(format!("{:?}", err)),
+        }
+    }
+}
 
 #[unsafe(no_mangle)]
 fn main() -> u64 {
-    // Wait until netd is available
-    println!("Wait for netd >");
-    service::wait_for_one("netd");
-    println!("Wait for netd <");
-
+    // netd is waited for on the first call to it
     if let Err(err) = main_inner() {
         println!("Error: {:?}", err);
         return 1;
@@ -34,12 +62,13 @@ fn main() -> u64 {
 fn main_inner() -> Result<(), tcp::Error> {
     println!("Listen");
     let socket = tcp::Listener::bind(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 80))?;
+    let mut jobs = Jobs::new();
 
     while let Ok((client, addr)) = socket.accept() {
         // TODO: move this to another thread if we ever support those
 
         println!("New connection from {}", addr);
-        if let Err(err) = session(&client) {
+        if let Err(err) = session(&client, &mut jobs) {
             println!("Client {} error: {:?}", addr, err);
         }
         println!("Connection from {} closed", addr);
@@ -49,7 +78,7 @@ fn main_inner() -> Result<(), tcp::Error> {
 }
 
 /// Remote shell session
-fn session(client: &tcp::Stream) -> Result<(), tcp::Error> {
+fn session(client: &tcp::Stream, jobs: &mut Jobs) -> Result<(), tcp::Error> {
     let mut pending: Vec<u8> = Vec::new();
     let mut buffer = [0; 1024];
 
@@ -63,11 +92,17 @@ fn session(client: &tcp::Stream) -> Result<(), tcp::Error> {
 
         pending.extend_from_slice(&buffer[..n]);
 
-        // Send back every complete line, keep the incomplete tail buffered
-        if let Some(last_nl) = pending.iter().rposition(|&b| b == b'\n') {
-            let rest = pending.split_off(last_nl + 1);
-            run_command(&pending, |s| client.send(s.as_bytes()))?;
-            pending = rest;
+        // Run every complete line, keep the incomplete tail buffered
+        while let Some(nl) = pending.iter().position(|&b| b == b'\n') {
+            let rest = pending.split_off(nl + 1);
+            let line = core::mem::replace(&mut pending, rest);
+            match run_command(&line, jobs, |s| client.send(s.as_bytes()))? {
+                AfterCommand::Continue => {},
+                AfterCommand::Exit => {
+                    client.close()?;
+                    return Ok(());
+                },
+            }
         }
     }
 }
@@ -78,7 +113,9 @@ enum AfterCommand {
 }
 
 /// Returns error iff the closure fails, other errors reported in text through it
-fn run_command<F: Fn(String) -> Result<(), E>, E>(cmd: &[u8], f: F) -> Result<AfterCommand, E> {
+fn run_command<F: Fn(String) -> Result<(), E>, E>(
+    cmd: &[u8], jobs: &mut Jobs, f: F,
+) -> Result<AfterCommand, E> {
     let Ok(cmd) = core::str::from_utf8(cmd) else {
         f("Invalid UTF-8\n".into())?;
         return Ok(AfterCommand::Continue);
@@ -106,8 +143,16 @@ fn run_command<F: Fn(String) -> Result<(), E>, E>(cmd: &[u8], f: F) -> Result<Af
 
     match fs::read(&format!("/bin/{}", cmd)) {
         Ok(image) => {
-            let pid = match syscall::exec(&image, &args) {
-                Ok(pid) => pid,
+            let srv_dir = match jobs.new_srv_dir() {
+                Ok(tx) => tx,
+                Err(err) => {
+                    f(format!("Command failed to start: {}: {}\n", cmd, err))?;
+                    return Ok(AfterCommand::Continue);
+                },
+            };
+
+            let (process, bootstrap_tx) = match syscall::exec(&image, &args) {
+                Ok(v) => v,
                 Err(err) => {
                     // TODO: case-by-case messages?
                     f(format!("Command failed to start: {}: {:?}\n", cmd, err))?;
@@ -115,8 +160,15 @@ fn run_command<F: Fn(String) -> Result<(), E>, E>(cmd: &[u8], f: F) -> Result<Af
                 },
             };
 
-            // TODO: IO redirect
-            f(format!("Started {} as {}\n", cmd, pid))?;
+            let mut bootstrap_data = BootstrapSend::default();
+            bootstrap_data.srv_dir = Some(ipc::Transfer::Move(srv_dir));
+            if let Err(err) = bootstrap_data.send(&bootstrap_tx) {
+                f(format!("Command failed to start: {}: {:?}\n", cmd, err))?;
+                return Ok(AfterCommand::Continue);
+            }
+
+            // TODO: IO redirect, and waiting for completion
+            f(format!("Started {} as {}\n", cmd, process.pid().as_u64()))?;
             Ok(AfterCommand::Continue)
         },
         Err(err) => {

@@ -21,7 +21,7 @@ impl DiskAccess {
     }
 
     pub fn sector_size(&self) -> usize {
-        self.disk.sector_size
+        self.disk.sector_size()
     }
 
     pub fn read(&mut self, sector: u64) -> Vec<u8> {
@@ -34,7 +34,7 @@ impl DiskAccess {
             }
         }
 
-        let data = (self.disk.read)(sector);
+        let data = self.disk.read(sector);
         assert_eq!(data.len(), self.sector_size());
         if let Some(cache) = &mut self.cache {
             cache.put(sector, data.clone());
@@ -47,6 +47,6 @@ impl DiskAccess {
         if let Some(cache) = &mut self.cache {
             let _ = cache.put(sector, data.clone());
         }
-        let data = (self.disk.write)(sector, data);
+        self.disk.write(sector, data);
     }
 }

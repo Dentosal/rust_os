@@ -1,13 +1,16 @@
 //! Filesystem client API, talks to the filesystem daemon over IPC
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::{ipc, syscall::SyscallErrorCode};
+use crate::{
+    ipc::{CallError, RpcError},
+    syscall::SyscallErrorCode,
+};
 
 pub mod ipc_protocol;
 
 use self::ipc_protocol as proto;
+use self::ipc_protocol::{FilesystemClient, FsFileClient};
 
 pub use self::ipc_protocol::{DirEntry, EntryKind, Metadata, OpenOptions, SeekFrom};
 
@@ -15,6 +18,10 @@ pub use self::ipc_protocol::{DirEntry, EntryKind, Metadata, OpenOptions, SeekFro
 pub enum Error {
     Protocol(proto::Error),
     Syscall(SyscallErrorCode),
+    /// Calling the filesystem daemon failed
+    Rpc(RpcError),
+    /// The filesystem daemon isn't available
+    ServiceUnavailable,
 }
 impl From<proto::Error> for Error {
     fn from(e: proto::Error) -> Error {
@@ -26,16 +33,51 @@ impl From<SyscallErrorCode> for Error {
         Self::Syscall(e)
     }
 }
+impl<R> From<CallError<R>> for Error {
+    fn from(e: CallError<R>) -> Error {
+        Self::Rpc(e.into())
+    }
+}
+
+/// Client of the filesystem daemon, connected on first use.
+/// Behind a lock, as a client can only have one call in flight.
+static FSD: spin::Mutex<Option<FilesystemClient>> = spin::Mutex::new(None);
+
+#[cfg(not(feature = "custom-bootstrap-channel"))]
+fn connect_fsd() -> Result<FilesystemClient, Error> {
+    let srv_dir = crate::bootstrap::srv_dir().ok_or(Error::ServiceUnavailable)?;
+    // Waits until the daemon has registered it
+    let tx = match srv_dir.lookup(proto::FS_PORT) {
+        Ok(Some(tx)) => tx,
+        Ok(None) => return Err(Error::ServiceUnavailable),
+        Err(err) => {
+            log::warn!("Filesystem daemon lookup failed: {:?}", err);
+            return Err(Error::ServiceUnavailable);
+        },
+    };
+    FilesystemClient::connect_public(&tx).map_err(|err| {
+        log::warn!("Connecting to filesystem daemon failed: {:?}", err);
+        Error::ServiceUnavailable
+    })
+}
+
+/// Processes with a custom bootstrap channel have no service directory
+#[cfg(feature = "custom-bootstrap-channel")]
+fn connect_fsd() -> Result<FilesystemClient, Error> {
+    Err(Error::ServiceUnavailable)
+}
 
 fn fs_request(request: proto::Request) -> Result<proto::Reply, Error> {
-    todo!();
-    // let r: Result<proto::Reply, proto::Error> = ipc::request(proto::FS_TOPIC, request)?;
-    // Ok(r?)
+    let mut fsd = FSD.lock();
+    if fsd.is_none() {
+        *fsd = Some(connect_fsd()?);
+    }
+    Ok(fsd.as_ref().expect("Connected above").request(request)??)
 }
 
 fn fs_request_nodata(request: proto::Request) -> Result<(), Error> {
     let r = fs_request(request)?;
-    assert!(r == proto::Reply::NoData, "Invalid reply variant");
+    assert!(matches!(r, proto::Reply::NoData), "Invalid reply variant");
     Ok(())
 }
 
@@ -96,16 +138,18 @@ pub fn write(path: &str, data: &[u8]) -> Result<(), Error> {
 
 /// An open file. Closed when dropped.
 pub struct File {
-    topic: String,
+    client: FsFileClient,
 }
 impl File {
     pub fn open_with(path: &str, options: OpenOptions) -> Result<Self, Error> {
-        let proto::Reply::Opened { topic } =
+        let proto::Reply::Opened { file } =
             fs_request(proto::Request::OpenFile(path.into(), options))?
         else {
             unreachable!("Invalid reply variant");
         };
-        Ok(Self { topic })
+        Ok(Self {
+            client: FsFileClient::connect(file)?,
+        })
     }
 
     /// Open an existing file for reading
@@ -122,9 +166,7 @@ impl File {
     }
 
     fn request(&self, request: proto::FileRequest) -> Result<proto::FileReply, Error> {
-        todo!();
-        // let r: Result<proto::FileReply, proto::Error> = ipc::request(&self.topic, request)?;
-        // Ok(r?)
+        Ok(self.client.request(request)??)
     }
 
     fn request_nodata(&self, request: proto::FileRequest) -> Result<(), Error> {
@@ -134,8 +176,10 @@ impl File {
     }
 
     /// Read into buffer, returns number of bytes read. Zero means end of file.
+    /// Reads at most `MAX_IO_BYTES` at a time.
     pub fn read(&self, buffer: &mut [u8]) -> Result<usize, Error> {
-        let proto::FileReply::Read(data) = self.request(proto::FileRequest::Read(buffer.len()))?
+        let len = buffer.len().min(proto::MAX_IO_BYTES);
+        let proto::FileReply::Read(data) = self.request(proto::FileRequest::Read(len as u64))?
         else {
             unreachable!("Invalid reply variant");
         };
@@ -145,7 +189,10 @@ impl File {
 
     /// Writes all of the data
     pub fn write(&self, data: &[u8]) -> Result<(), Error> {
-        self.request_nodata(proto::FileRequest::Write(data.to_vec()))
+        for chunk in data.chunks(proto::MAX_IO_BYTES) {
+            self.request_nodata(proto::FileRequest::Write(chunk.to_vec()))?;
+        }
+        Ok(())
     }
 
     /// Returns the new position from the start of the file

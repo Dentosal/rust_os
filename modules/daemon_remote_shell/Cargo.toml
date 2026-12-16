@@ -14,6 +14,9 @@ panic = "abort"
 [profile.release]
 panic = "abort"
 
+[dependencies.d7_daemon_service_api]
+path = "../daemon_service_api"
+
 [dependencies.libd7]
 version = "*"
 path = "../../libs/libd7"

@@ -6,10 +6,22 @@
         "executable": "driver_rtc"
     },
     {
+        "name": "driver_ps2",
+        "description": "PS/2 keyboard driver",
+        "from_initrd": true,
+        "executable": "driver_ps2"
+    },
+    {
         "name": "driver_pci",
         "description": "PCI driver",
         "from_initrd": true,
         "executable": "driver_pci"
+    },
+    {
+        "name": "driver_ata_pio",
+        "description": "ATA PIO driver",
+        "from_initrd": true,
+        "executable": "driver_ata_pio"
     },
     {
         "name": "consoled",
@@ -18,22 +30,28 @@
         "executable": "consoled"
     },
     {
-        "name": "driver_ps2",
-        "description": "PS/2 keyboard driver",
-        "from_initrd": true,
-        "executable": "driver_ps2"
-    },
-    {
         "name": "syslogd",
         "description": "System log daemon",
         "from_initrd": true,
         "executable": "syslogd"
     },
     {
+        "name": "fatfsd",
+        "description": "FatFS daemon",
+        "from_initrd": true,
+        "executable": "fatfsd"
+    },
+    {
         "name": "netd",
         "description": "Network daemon",
         "from_initrd": true,
         "executable": "netd"
+    },
+    {
+        "name": "rshd",
+        "description": "Remote shell daemon",
+        "from_initrd": true,
+        "executable": "rshd"
     },
     {
         "name": "example",

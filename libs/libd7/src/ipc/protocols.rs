@@ -34,8 +34,9 @@ pub trait Network {
 
     /// Waits for the nameserver, so the reply is deferred
     #[deferred]
-    fn dns_resolve(name: &str, query_type: dns::QueryType)
-    -> Result<Vec<dns::QueryResult>, dns::NxDomain>;
+    fn dns_resolve(
+        name: &str, query_type: dns::QueryType,
+    ) -> Result<Vec<dns::QueryResult>, dns::NxDomain>;
 
     // TODO: UDP sockets
     // fn new_socket_udp() -> Sender;

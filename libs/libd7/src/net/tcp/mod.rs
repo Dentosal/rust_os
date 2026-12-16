@@ -131,7 +131,9 @@ impl Stream {
     }
 
     pub fn recv(&self, buffer: &mut [u8]) -> Result<usize, Error> {
-        let r = self.inner.request(proto::Request::Recv(buffer.len() as u64))?;
+        let r = self
+            .inner
+            .request(proto::Request::Recv(buffer.len() as u64))?;
         let proto::Reply::Recv(data) = r else {
             unreachable!("Invalid reply variant");
         };

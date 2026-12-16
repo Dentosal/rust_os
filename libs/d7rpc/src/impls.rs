@@ -319,16 +319,31 @@ macro_rules! impl_via {
 }
 
 // Seconds and nanoseconds; nanoseconds must be below 1e9
-impl_via!(Duration, (u64, u32), |d: Duration| (d.as_secs(), d.subsec_nanos()), |(secs, nanos)| {
-    if nanos >= 1_000_000_000 {
-        return Err(UnpackError::InvalidValue);
+impl_via!(
+    Duration,
+    (u64, u32),
+    |d: Duration| (d.as_secs(), d.subsec_nanos()),
+    |(secs, nanos)| {
+        if nanos >= 1_000_000_000 {
+            return Err(UnpackError::InvalidValue);
+        }
+        Ok(Duration::new(secs, nanos))
     }
-    Ok(Duration::new(secs, nanos))
-});
+);
 
 // Addresses as their octets, in network order
-impl_via!(Ipv4Addr, [u8; 4], |a: Ipv4Addr| a.octets(), |o: [u8; 4]| Ok(Ipv4Addr::from(o)));
-impl_via!(Ipv6Addr, [u8; 16], |a: Ipv6Addr| a.octets(), |o: [u8; 16]| Ok(Ipv6Addr::from(o)));
+impl_via!(
+    Ipv4Addr,
+    [u8; 4],
+    |a: Ipv4Addr| a.octets(),
+    |o: [u8; 4]| Ok(Ipv4Addr::from(o))
+);
+impl_via!(
+    Ipv6Addr,
+    [u8; 16],
+    |a: Ipv6Addr| a.octets(),
+    |o: [u8; 16]| Ok(Ipv6Addr::from(o))
+);
 // Like a derived enum `{ V4(Ipv4Addr), V6(Ipv6Addr) }`
 impl_via!(
     IpAddr,

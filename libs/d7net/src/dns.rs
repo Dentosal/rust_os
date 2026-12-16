@@ -146,7 +146,16 @@ fn read_name(mut index: usize, data: &[u8]) -> (String, usize) {
 }
 
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, d7rpc::RpcTransferFormat,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    d7rpc::RpcTransferFormat,
 )]
 pub struct TTL {
     pub seconds: u32,

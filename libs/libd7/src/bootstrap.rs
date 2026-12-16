@@ -40,7 +40,7 @@ mod receive {
 
     use super::BootstrapCapabilities;
     use crate::{
-        capability::{RawCapability, Capability},
+        capability::{Capability, RawCapability},
         ipc::{Receiver, Sender, protocols::ServiceDirectoryLazyClient},
         process::Process,
     };

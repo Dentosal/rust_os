@@ -24,9 +24,7 @@ use hashbrown::{HashMap, HashSet};
 
 use libd7::bootstrap::{self, BootstrapSend};
 use libd7::d7abi::{CapPermissions, MintPermissions};
-use libd7::ipc::{
-    DeferredReply, PUBLIC_BADGE, Sender, protocols::ServiceDirectoryServerBuilder,
-};
+use libd7::ipc::{DeferredReply, PUBLIC_BADGE, Sender, protocols::ServiceDirectoryServerBuilder};
 use serde::{Deserialize, Serialize};
 
 use libd7::{
@@ -44,7 +42,6 @@ use libd7::{
 };
 
 use d7_daemon_service_api::{ROUTING_LOOKUP, RoutingError, RoutingServerBuilder};
-
 
 /// Analogous to systemd service files
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -185,7 +182,9 @@ impl RoutingTree {
     }
 
     /// Register a port at `path`, which doesn't have to be a service of the tree
-    fn register(&mut self, path: Vec<ServiceName>, name: &str, tx: Sender) -> Result<(), RoutingError> {
+    fn register(
+        &mut self, path: Vec<ServiceName>, name: &str, tx: Sender,
+    ) -> Result<(), RoutingError> {
         let key = (path, name.to_owned());
         if self.ports.contains_key(&key) {
             return Err(RoutingError::AlreadyRegistered);
@@ -214,7 +213,10 @@ impl RoutingTree {
         if name == ROUTING_LOOKUP {
             let tx = self.routing_senders.remove(&badge);
             if tx.is_none() {
-                log::warn!("Routing sender of badge {} looked up again, or unknown", badge);
+                log::warn!(
+                    "Routing sender of badge {} looked up again, or unknown",
+                    badge
+                );
             }
             reply.reply(tx);
             return;
@@ -309,7 +311,11 @@ fn main() -> ! {
 
     // initrd from init, as "init/initrd": services' directories are this one
     tree.borrow_mut()
-        .register(vec![ServiceName("init".to_owned())], "initrd", initrd_public())
+        .register(
+            vec![ServiceName("init".to_owned())],
+            "initrd",
+            initrd_public(),
+        )
         .expect("Registering init/initrd failed");
 
     // Start initial services

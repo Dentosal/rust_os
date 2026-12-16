@@ -7,8 +7,7 @@ use fatfs::{Read, Seek, Write};
 
 use libd7::d7abi::MintPermissions;
 use libd7::fs::ipc_protocol::{
-    self as proto, DirEntry, EntryKind, FileReply, FileRequest, MAX_IO_BYTES, Metadata,
-    OpenOptions,
+    self as proto, DirEntry, EntryKind, FileReply, FileRequest, MAX_IO_BYTES, Metadata, OpenOptions,
 };
 use libd7::ipc::Receiver;
 

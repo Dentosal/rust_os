@@ -28,15 +28,8 @@ use d7_daemon_service_api::{ROUTING_LOOKUP, RoutingClient};
 use libd7::{
     bootstrap,
     d7abi::CapPermissions,
-    ipc::{
-        Sender,
-        protocols::NicSendClient,
-    },
-    net::{
-        NetworkError, SocketId,
-        d7net::*,
-        tcp::socket_ipc_protocol::TcpSocketServerBuilder,
-    },
+    ipc::{Sender, protocols::NicSendClient},
+    net::{NetworkError, SocketId, d7net::*, tcp::socket_ipc_protocol::TcpSocketServerBuilder},
     select,
 };
 

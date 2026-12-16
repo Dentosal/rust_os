@@ -2,7 +2,16 @@ use core::fmt;
 use serde::{Deserialize, Serialize};
 
 #[derive(
-    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize, d7rpc::RpcTransferFormat,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Deserialize,
+    Serialize,
+    d7rpc::RpcTransferFormat,
 )]
 pub struct MacAddr(pub [u8; 6]);
 

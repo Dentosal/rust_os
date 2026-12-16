@@ -9,7 +9,9 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use d7_daemon_service_api::{ROUTING_LOOKUP, RoutingClient};
-use d7_driver_ata_pio_api::{BlockDeviceServerBuilder, DiskError, MAX_SECTORS_PER_CALL, SECTOR_SIZE};
+use d7_driver_ata_pio_api::{
+    BlockDeviceServerBuilder, DiskError, MAX_SECTORS_PER_CALL, SECTOR_SIZE,
+};
 use libd7::{bootstrap, select};
 
 mod ata_pio;

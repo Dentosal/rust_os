@@ -192,7 +192,10 @@ pub fn service(
                     .into();
                 }
 
-                let MethodAttrs { deferred, with_badge } = match method_attrs(&trait_item_fn.attrs) {
+                let MethodAttrs {
+                    deferred,
+                    with_badge,
+                } = match method_attrs(&trait_item_fn.attrs) {
                     Ok(attrs) => attrs,
                     Err(err) => return err.to_compile_error().into(),
                 };

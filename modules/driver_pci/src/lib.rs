@@ -49,8 +49,8 @@ fn fetch_initrd_file(path: &str) -> Option<Vec<u8>> {
         .lookup("init/initrd")
         .expect("call to lookup failed")
         .expect("initrd service not found");
-    let client = d7_init_api::InitRDClient::connect_public(&initrd)
-        .expect("initrd connection failed"); // TODO: reuse client?
+    let client =
+        d7_init_api::InitRDClient::connect_public(&initrd).expect("initrd connection failed"); // TODO: reuse client?
 
     let (len, cap) = client.read(path).expect("initrd messaging failed")?;
     let len = len as usize;
@@ -63,7 +63,6 @@ fn fetch_initrd_file(path: &str) -> Option<Vec<u8>> {
         Some(contents)
     }
 }
-
 
 #[unsafe(no_mangle)]
 fn main() {

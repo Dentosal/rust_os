@@ -1,5 +1,5 @@
-use d7abi::{CapPermissions, MintPermissions};
 pub use d7abi::ipc::*;
+use d7abi::{CapPermissions, MintPermissions};
 
 use alloc::vec::Vec;
 use core::mem::MaybeUninit;
@@ -84,13 +84,12 @@ impl Capability for Sender {
     fn into_raw(self) -> RawCapability {
         self.0
     }
-    
+
     fn from_raw(raw: RawCapability) -> Self {
         Self(raw)
     }
 }
 impl Sender {
-
     /// # Safety
     /// `cap_slot` must contain a sender capability, and no other handle may own it
     pub(crate) unsafe fn from_cap_slot(cap_slot: u32) -> Self {
@@ -155,13 +154,12 @@ impl Capability for Receiver {
     fn into_raw(self) -> RawCapability {
         self.0
     }
-    
+
     fn from_raw(raw: RawCapability) -> Self {
         Self(raw)
     }
 }
 impl Receiver {
-
     /// # Safety
     /// `cap_slot` must contain a receiver capability, and no other handle may own it
     pub(crate) unsafe fn from_cap_slot(cap_slot: u32) -> Self {

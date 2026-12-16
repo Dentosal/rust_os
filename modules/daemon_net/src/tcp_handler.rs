@@ -309,7 +309,9 @@ impl TcpHandler {
                     return false;
                 },
                 Request::Accept => {
-                    match socket.call_accept(|parent| SocketData::new(parent.user_data().local_port)) {
+                    match socket
+                        .call_accept(|parent| SocketData::new(parent.user_data().local_port))
+                    {
                         Ok((addr, socket)) => {
                             let (new_id, tx) = new_socket_endpoint();
                             accepted_new_socket = Some((new_id, socket));
@@ -329,7 +331,9 @@ impl TcpHandler {
                 Request::Send(data) => socket.call_send(data).map(|()| Reply::NoData),
                 Request::Recv(n) => {
                     // Requested by the user, so limited
-                    let n: usize = core::convert::TryFrom::try_from(n).unwrap_or(usize::MAX).min(MAX_RECV);
+                    let n: usize = core::convert::TryFrom::try_from(n)
+                        .unwrap_or(usize::MAX)
+                        .min(MAX_RECV);
                     let mut buffer = vec![0; n];
                     match socket.call_recv(&mut buffer) {
                         Ok(r) => {

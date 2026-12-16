@@ -102,6 +102,9 @@ fn send_to_console(console: &mut Option<ConsoleClient>, text: &str) {
     if let Err(err) = c.write(CONSOLE_KERNEL_LOG, text) {
         // Stop forwarding, as the error is logged, and would end up here again
         *console = None;
-        log::warn!("syslogd: console write failed, not forwarding anymore: {:?}", err);
+        log::warn!(
+            "syslogd: console write failed, not forwarding anymore: {:?}",
+            err
+        );
     }
 }

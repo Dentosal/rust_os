@@ -18,6 +18,12 @@
         "executable": "consoled"
     },
     {
+        "name": "driver_ps2",
+        "description": "PS/2 keyboard driver",
+        "from_initrd": true,
+        "executable": "driver_ps2"
+    },
+    {
         "name": "syslogd",
         "description": "System log daemon",
         "from_initrd": true,

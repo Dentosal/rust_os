@@ -1,6 +1,7 @@
+use alloc::vec::Vec;
 use cpuio::UnsafePort;
 
-use libd7::ipc::protocol::keyboard::KeyboardEvent;
+use libd7::d7abi::ipc::protocol::keyboard::KeyboardEvent;
 
 use crate::state::KeyboardState;
 
@@ -160,6 +161,29 @@ impl Keyboard {
     unsafe fn ps2_write_command(&mut self, c: u8) {
         self.wait_ready_write();
         self.command_port.write(c)
+    }
+
+    /// Read all bytes waiting in the output buffer.
+    /// Called on IRQ, as the kernel only notifies about it.
+    /// Must also be called once after init, as the IRQ is edge-triggered:
+    /// unread bytes would prevent any further IRQs.
+    pub unsafe fn poll(&mut self) -> Vec<KeyboardEvent> {
+        let mut events = Vec::new();
+        loop {
+            let status = self.status_port.read();
+            if status & 0x1 == 0 {
+                break;
+            }
+            let byte = self.data_port.read();
+            // Second PS/2 port (mouse) data, not handled yet
+            if status & 0x20 != 0 {
+                continue;
+            }
+            if let Some(event) = self.notify(byte) {
+                events.push(event);
+            }
+        }
+        events
     }
 
     pub unsafe fn notify(&mut self, byte: u8) -> Option<KeyboardEvent> {

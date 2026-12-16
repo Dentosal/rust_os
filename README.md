@@ -5,7 +5,7 @@ Operating system for modern x86-64 computers, written in Rust.
 ## Current features:
 * Multitasking: tickless event-driven round-robin scheduler
 * Executable programs, in ELF format
-* IPC: PubSub messaging and named pipes
+* Capability-based security controls including IPC channels
 * Keyboard input
 * Virtual TTYs
 * Disk IO:
